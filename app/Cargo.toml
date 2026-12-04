@@ -1,0 +1,31 @@
+[package]
+name = "browser"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+# Windowsでサンドボックスを使うときは、CEFの bootstrap.exe がこのDLLを読み込んで起動する
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "browser"
+path = "src/main.rs"
+
+# Macの .app で使う補助のプロセス
+[[bin]]
+name = "browser_helper"
+path = "src/bin/browser_helper.rs"
+
+[features]
+default = ["sandbox"]
+sandbox = ["cef/sandbox"]
+
+[package.metadata.cef.bundle]
+helper_name = "browser_helper"
+
+[dependencies]
+cef = { workspace = true }
+rust-embed = { version = "8", features = ["debug-embed"] }
+serde_json = "1"

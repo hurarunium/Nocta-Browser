@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <title>browser</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <!-- Phase 0の試作: 行き(ボタン → ページを開く)と、帰り(ページのタイトル)を確かめる -->
+    <section class="panel">
+      <h1>Phase 0</h1>
+      <button type="button" data-url="https://www.google.com/">Google</button>
+      <button type="button" data-url="https://example.com/">example.com</button>
+      <button type="button" data-url="https://www.wikipedia.org/">Wikipedia</button>
+      <dl>
+        <dt>タイトル</dt>
+        <dd id="title">-</dd>
+        <dt>URL</dt>
+        <dd id="url">-</dd>
+      </dl>
+      <p id="status" class="status"></p>
+    </section>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

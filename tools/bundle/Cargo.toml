@@ -1,0 +1,9 @@
+[package]
+name = "bundle"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cef = { workspace = true, features = ["build-util", "sandbox"] }
+anyhow = { workspace = true }
