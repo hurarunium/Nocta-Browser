@@ -22,9 +22,17 @@
 - 初回は、CEFの本体(数百MB)を取得するので時間がかかる。
 - Windowsではサンドボックスを有効にしており、`bundle/browser.exe`(CEFの bootstrap.exe)が `browser.dll` を読み込んで起動する。`cargo run -p browser` では起動できない。
 
-## Mac
+## ビルドと起動(Mac)
 
-未対応(Phase 0のMacの作業で、`.app` へのまとめ方と合わせて入れる)。
+要るもの: Rust、Node.js、Xcode Command Line Tools、cmake・ninja(`brew install cmake ninja`)
+
+```bash
+./scripts/build.sh --run
+```
+
+- `bundle/browser.app` にまとめる。中には、補助のプロセス(`app/src/bin/browser_helper.rs`)を、CEFの決まりどおり `browser Helper*.app` として5つ入れる。
+- 今はデバッグ版だけをまとめる(cef-rs の `build_bundle` がデバッグ版だけに対応しているため)。
+- Macでは、CEFに触る前に NSApplication を CEF向けのクラスで作る必要がある(`app/src/shared/mac.rs`)。
 
 ## データ
 
