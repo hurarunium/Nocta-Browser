@@ -1,0 +1,852 @@
+// クリックできる完成図(仮のデータ)。窓全体(左の帯 + 右のページの仮の絵)を、普通のブラウザで見る。
+// 左の帯は、本物の画面の土台にする。右のページは、本物ではページ用のブラウザ(CEF)が受け持つ。
+
+import "./mockup.css";
+import {
+  ACTION_LABELS,
+  BLOCKED_HOSTS,
+  DEFAULT_SETTINGS,
+  INITIAL_BOOKMARKS,
+  INITIAL_DOWNLOADS,
+  INITIAL_HISTORY,
+  VERSIONS,
+  blankPage,
+  blockedCounts,
+  homePage,
+  hostOf,
+  initialWorkspaces,
+  newTabId,
+  pageFromInput,
+  settingsPage,
+  webPage,
+  type Bookmark,
+  type Download,
+  type GestureAction,
+  type HistoryEntry,
+  type Page,
+  type Settings,
+  type Tab,
+  type Workspace,
+} from "./data";
+import { arrowsOf, attachGestures } from "./gesture";
+import { icon } from "./icons";
+
+type Panel = "bookmarks" | "history" | "downloads";
+type Popover = "shield" | "update";
+
+interface State {
+  workspaces: Workspace[];
+  wsIndex: number;
+  panel: Panel | null;
+  popover: Popover | null;
+  /** パスワードを保存するかを尋ねているサイト */
+  passwordPrompt: string | null;
+  savedPasswords: Set<string>;
+  /** 広告・追跡を止めないサイト */
+  allowedSites: Set<string>;
+  bookmarks: Bookmark[];
+  history: HistoryEntry[];
+  downloads: Download[];
+  settings: Settings;
+  updateDismissed: boolean;
+  loadingTabId: number | null;
+}
+
+const state: State = {
+  workspaces: initialWorkspaces(),
+  wsIndex: 0,
+  panel: null,
+  popover: null,
+  passwordPrompt: null,
+  savedPasswords: new Set(),
+  allowedSites: new Set(),
+  bookmarks: [...INITIAL_BOOKMARKS],
+  history: [...INITIAL_HISTORY],
+  downloads: INITIAL_DOWNLOADS.map((d) => ({ ...d })),
+  settings: structuredClone(DEFAULT_SETTINGS),
+  updateDismissed: false,
+  loadingTabId: null,
+};
+
+const stripEl = document.getElementById("strip")!;
+const pagesEl = document.getElementById("pages")!;
+const overlayEl = document.getElementById("overlay")!;
+const toastEl = document.getElementById("toast")!;
+const hintEl = document.getElementById("gesture-hint")!;
+const pageAreaEl = document.getElementById("page-area")!;
+const trailEl = document.getElementById("trail-line") as unknown as SVGPolylineElement;
+
+// ---- 状態を読む小さな道具 ----
+
+const ws = (): Workspace => state.workspaces[state.wsIndex];
+const tabById = (id: number | null): Tab | undefined => ws().tabs.find((t) => t.id === id);
+const activeTab = (): Tab | undefined => tabById(ws().activeTabId);
+const current = (tab: Tab): Page => tab.history[tab.index];
+
+function esc(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+/** サイトの頭文字と色(ファビコンの代わり) */
+function favicon(page: Page): string {
+  if (page.kind === "home") return `<span class="fav fav-icon">${icon("home")}</span>`;
+  if (page.kind === "settings") return `<span class="fav fav-icon">${icon("settings")}</span>`;
+  const host = page.kind === "search" ? "google" : hostOf(page.url);
+  const hue = [...host].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  const letter = page.kind === "blank" ? "·" : host.replace(/^www\./, "").charAt(0).toUpperCase();
+  return `<span class="fav" style="--hue:${hue}">${esc(letter)}</span>`;
+}
+
+// ---- 操作 ----
+
+let toastTimer = 0;
+function toast(message: string): void {
+  toastEl.textContent = message;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove("show"), 1800);
+}
+
+/** 読み込み中の見た目を、少しだけ出す */
+function showLoading(tab: Tab): void {
+  state.loadingTabId = tab.id;
+  window.setTimeout(() => {
+    if (state.loadingTabId === tab.id) {
+      state.loadingTabId = null;
+      render();
+    }
+  }, 450);
+}
+
+function navigate(tab: Tab, page: Page): void {
+  tab.history = tab.history.slice(0, tab.index + 1);
+  tab.history.push(page);
+  tab.index = tab.history.length - 1;
+  if (page.kind === "web" || page.kind === "search" || page.kind === "login") {
+    const now = new Date();
+    const time = `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
+    state.history.unshift({ title: page.title, url: page.url, time });
+  }
+  state.passwordPrompt = null;
+  showLoading(tab);
+}
+
+function activate(id: number): void {
+  const w = ws();
+  w.activeTabId = id;
+  w.recent = [...w.recent.filter((r) => r !== id), id];
+  state.passwordPrompt = null;
+}
+
+function openNewTab(page?: Page, background = false): void {
+  const w = ws();
+  const tab: Tab = {
+    id: newTabId(),
+    history: [page ?? (state.settings.newTab === "home" ? homePage() : blankPage())],
+    index: 0,
+  };
+  const at = w.tabs.findIndex((t) => t.id === w.activeTabId);
+  w.tabs.splice(at + 1, 0, tab);
+  if (background) {
+    toast("新しいタブで開きました");
+  } else {
+    activate(tab.id);
+  }
+}
+
+function closeTab(id: number): void {
+  const w = ws();
+  const at = w.tabs.findIndex((t) => t.id === id);
+  if (at < 0) return;
+  w.tabs.splice(at, 1);
+  w.recent = w.recent.filter((r) => r !== id);
+  if (w.split?.includes(id)) w.split = null;
+  if (w.activeTabId !== id) return;
+
+  if (w.tabs.length === 0) {
+    // 最後のタブを閉じたら、ホームだけのタブを残す
+    openNewTab(homePage());
+    return;
+  }
+  // 閉じたあとに移る先は、設定で選ぶ
+  let next: Tab | undefined;
+  if (state.settings.afterClose === "recent") next = tabById(w.recent[w.recent.length - 1] ?? null);
+  if (!next && state.settings.afterClose === "left") next = w.tabs[Math.max(0, at - 1)];
+  next ??= w.tabs[Math.min(at, w.tabs.length - 1)];
+  activate(next.id);
+}
+
+function goBack(tab: Tab): void {
+  if (tab.index > 0) {
+    tab.index--;
+    showLoading(tab);
+  }
+}
+
+function goForward(tab: Tab): void {
+  if (tab.index < tab.history.length - 1) {
+    tab.index++;
+    showLoading(tab);
+  }
+}
+
+function switchWorkspace(index: number): void {
+  state.wsIndex = (index + state.workspaces.length) % state.workspaces.length;
+  state.panel = null;
+  state.popover = null;
+  state.passwordPrompt = null;
+}
+
+/** 選んだタブを、いまのタブの右に並べる */
+function splitWith(id: number): void {
+  const w = ws();
+  const active = w.activeTabId;
+  if (active === null || active === id) {
+    toast("いま見ているタブとは別のタブを選んでください");
+    return;
+  }
+  // 並べる2つが、タブの一覧でも隣り合うように動かす
+  const moving = w.tabs.splice(
+    w.tabs.findIndex((t) => t.id === id),
+    1,
+  )[0];
+  w.tabs.splice(w.tabs.findIndex((t) => t.id === active) + 1, 0, moving);
+  w.split = [active, id];
+}
+
+function runAction(action: GestureAction): void {
+  const tab = activeTab();
+  switch (action) {
+    case "closeTab":
+      if (tab) closeTab(tab.id);
+      break;
+    case "back":
+      if (tab) goBack(tab);
+      break;
+    case "forward":
+      if (tab) goForward(tab);
+      break;
+    case "newTab":
+      openNewTab();
+      break;
+    case "reload":
+      if (tab) showLoading(tab);
+      break;
+    case "home":
+      if (tab) navigate(tab, homePage());
+      break;
+    case "nextWorkspace":
+      switchWorkspace(state.wsIndex + 1);
+      break;
+    case "none":
+      break;
+  }
+}
+
+function toggleBookmark(page: Page): void {
+  const at = state.bookmarks.findIndex((b) => b.url === page.url);
+  if (at >= 0) {
+    state.bookmarks.splice(at, 1);
+    toast("ブックマークから外しました");
+  } else {
+    state.bookmarks.unshift({ title: page.title, url: page.url });
+    toast("ブックマークに入れました");
+  }
+}
+
+// ---- 描画: 左の帯 ----
+
+function renderStrip(): string {
+  const tab = activeTab();
+  const page = tab ? current(tab) : undefined;
+  const isInternal = !page || page.kind === "home" || page.kind === "settings" || page.kind === "blank";
+  const counts = page ? blockedCounts(page) : { ads: 0, trackers: 0 };
+  const allowed = page ? state.allowedSites.has(hostOf(page.url)) : false;
+  const blocked = allowed ? 0 : counts.ads + counts.trackers;
+  const bookmarked = page ? state.bookmarks.some((b) => b.url === page.url) : false;
+  const downloading = state.downloads.some((d) => d.progress < 1);
+
+  const shield = isInternal
+    ? ""
+    : `<button type="button" class="addr-btn shield ${allowed ? "off" : ""}" data-action="toggle-shield" title="止めた広告・追跡">
+        ${icon("shield")}<span class="count">${blocked}</span></button>`;
+  const star = isInternal
+    ? ""
+    : `<button type="button" class="addr-btn star ${bookmarked ? "on" : ""}" data-action="toggle-bookmark" title="ブックマーク">${icon("star")}</button>`;
+  const address = page && !isInternal ? page.url : "";
+
+  const w = ws();
+  const tabs = w.tabs
+    .map((t) => {
+      const p = current(t);
+      const classes = ["tab"];
+      if (t.id === w.activeTabId) classes.push("active");
+      if (w.split?.includes(t.id)) classes.push("in-split");
+      if (w.split?.[0] === t.id) classes.push("split-top");
+      if (w.split?.[1] === t.id) classes.push("split-bottom");
+      if (state.loadingTabId === t.id) classes.push("loading");
+      return `<div class="${classes.join(" ")}" data-action="activate-tab" data-id="${t.id}" title="${esc(p.title)}">
+          ${favicon(p)}<span class="tab-title">${esc(p.title)}</span>
+          <button type="button" class="tab-btn" data-action="split-tab" data-id="${t.id}" title="いまのタブと並べる">${icon("split")}</button>
+          <button type="button" class="tab-btn" data-action="close-tab" data-id="${t.id}" title="閉じる">${icon("close")}</button>
+        </div>`;
+    })
+    .join("");
+
+  const workspaces = state.workspaces
+    .map(
+      (x, i) => `<button type="button" class="ws ${i === state.wsIndex ? "active" : ""}" style="--ws:${x.color}"
+          data-action="switch-workspace" data-index="${i}">
+          <span class="ws-dot"></span>${esc(x.name)}<span class="ws-count">${x.tabs.length}</span></button>`,
+    )
+    .join("");
+
+  const update = state.updateDismissed
+    ? ""
+    : `<button type="button" class="update" data-action="toggle-update"><span class="update-dot"></span>更新があります</button>`;
+
+  const dock = (
+    [
+      ["home", "go-home", "ホーム"],
+      ["bookmark", "panel-bookmarks", "ブックマーク"],
+      ["clock", "panel-history", "履歴"],
+      ["download", "panel-downloads", "ダウンロード"],
+      ["settings", "open-settings", "設定"],
+    ] as const
+  )
+    .map(([name, action, label]) => {
+      const on =
+        (action === "panel-bookmarks" && state.panel === "bookmarks") ||
+        (action === "panel-history" && state.panel === "history") ||
+        (action === "panel-downloads" && state.panel === "downloads");
+      const badge = action === "panel-downloads" && downloading ? `<span class="badge"></span>` : "";
+      return `<button type="button" class="dock-btn ${on ? "on" : ""}" data-action="${action}" title="${label}">${icon(name)}${badge}</button>`;
+    })
+    .join("");
+
+  return `
+    <div class="nav">
+      <button type="button" class="nav-btn" data-action="back" ${tab && tab.index > 0 ? "" : "disabled"} title="戻る">${icon("back")}</button>
+      <button type="button" class="nav-btn" data-action="forward" ${tab && tab.index < tab.history.length - 1 ? "" : "disabled"} title="進む">${icon("forward")}</button>
+      <button type="button" class="nav-btn" data-action="reload" title="再読み込み">${icon("reload")}</button>
+    </div>
+    <form class="address" data-form="address" autocomplete="off">
+      ${shield}
+      <input name="q" value="${esc(address)}" placeholder="検索するか、URLを入力" spellcheck="false" />
+      ${star}
+    </form>
+    <div class="workspaces">${workspaces}</div>
+    <div class="tabs">${tabs}</div>
+    <button type="button" class="new-tab" data-action="new-tab">${icon("plus")}新しいタブ</button>
+    <div class="spacer"></div>
+    ${update}
+    <nav class="dock">${dock}</nav>`;
+}
+
+// ---- 描画: 右のページ(仮の絵) ----
+
+function siteHeader(page: Page): string {
+  return `<header class="site-header">${favicon(page)}<span>${esc(hostOf(page.url))}</span></header>`;
+}
+
+/** 本文の代わりの、灰色の行 */
+function lines(widths: number[]): string {
+  return widths.map((w) => `<div class="line" style="width:${w}%"></div>`).join("");
+}
+
+function adSlot(page: Page): string {
+  if (blockedCounts(page).ads === 0) return "";
+  if (state.allowedSites.has(hostOf(page.url))) return `<div class="ad">広告</div>`;
+  return `<div class="ad-blocked">${icon("shield")}広告を止めました</div>`;
+}
+
+function renderWeb(page: Page): string {
+  return `<div class="site">
+    ${siteHeader(page)}
+    <article class="site-body">
+      <h1>${esc(page.title)}</h1>
+      <p class="meta">${esc(page.url)}</p>
+      ${lines([96, 92, 88, 64])}
+      ${adSlot(page)}
+      ${lines([94, 90, 97, 72, 85])}
+      <p class="links">
+        <a data-action="navigate" data-url="https://example.org/article/vertical-tabs">関連: 縦のタブは便利か</a>
+        <a data-action="open-background" data-url="https://example.net/guide">新しいタブで開くリンク</a>
+        <a data-action="navigate" data-url="https://example.com/login">ログインのページへ</a>
+      </p>
+      ${lines([90, 86, 60])}
+    </article>
+  </div>`;
+}
+
+function renderSearch(page: Page): string {
+  const results = [
+    ["縦のタブは便利か — 記事", "https://example.org/article/vertical-tabs"],
+    ["CEF の使い方 — ドキュメント", "https://example.org/docs/cef"],
+    ["Vite ガイド", "https://example.net/guide"],
+    ["Example Domain", "https://example.com/"],
+  ];
+  return `<div class="site search">
+    <header class="search-header"><span class="search-logo">Google</span><div class="search-box">${esc(page.query ?? "")}</div></header>
+    <div class="site-body">
+      ${results
+        .map(
+          ([title, url]) => `<div class="result">
+            <p class="result-url">${esc(url)}</p>
+            <a data-action="navigate" data-url="${url}">${esc(title)}</a>
+            ${lines([80, 55])}
+          </div>`,
+        )
+        .join("")}
+    </div>
+  </div>`;
+}
+
+function renderLogin(page: Page): string {
+  const host = hostOf(page.url);
+  const saved = state.savedPasswords.has(host);
+  const filled = saved || state.passwordPrompt === host;
+  return `<div class="site">
+    ${siteHeader(page)}
+    <div class="site-body login">
+      <h1>ログイン</h1>
+      ${saved ? `<p class="autofill">${icon("key")}保存したパスワードで入力しました</p>` : ""}
+      <label>ユーザー名<div class="field ${filled ? "" : "empty"}">user@example.com</div></label>
+      <label>パスワード<div class="field ${filled ? "" : "empty"}">${filled ? "••••••••••" : "パスワード"}</div></label>
+      <button type="button" class="site-btn" data-action="login" data-host="${esc(host)}">ログイン</button>
+    </div>
+  </div>`;
+}
+
+function renderHome(): string {
+  const now = new Date();
+  const time = `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const date = now.toLocaleDateString("ja-JP", { month: "long", day: "numeric", weekday: "long" });
+  const cards = state.workspaces
+    .map(
+      (x, i) => `<button type="button" class="ws-card ${i === state.wsIndex ? "active" : ""}" style="--ws:${x.color}"
+        data-action="switch-workspace" data-index="${i}">
+        <span class="ws-card-name"><span class="ws-dot"></span>${esc(x.name)}</span>
+        <span class="ws-card-count">${x.tabs.length} タブ</span>
+        <ul>${x.tabs
+          .slice(0, 3)
+          .map((t) => `<li>${esc(current(t).title)}</li>`)
+          .join("")}</ul>
+      </button>`,
+    )
+    .join("");
+  const tiles = state.bookmarks
+    .slice(0, 6)
+    .map(
+      (b) => `<button type="button" class="tile" data-action="navigate" data-url="${b.url}">
+        ${favicon(webPage(b.url))}<span>${esc(b.title)}</span></button>`,
+    )
+    .join("");
+  return `<div class="home">
+    <div class="home-inner">
+      <p class="home-time">${time}</p>
+      <p class="home-date">${esc(date)}</p>
+      <form class="home-search" data-form="home-search" autocomplete="off">
+        <input name="q" placeholder="検索するか、URLを入力" spellcheck="false" />
+      </form>
+      <h2>ワークスペース</h2>
+      <div class="ws-cards">${cards}</div>
+      <h2>よく見るページ</h2>
+      <div class="tiles">${tiles}</div>
+      <div class="shiori-slot">詩織の入口(何をするかは、次の企画で決める)</div>
+    </div>
+  </div>`;
+}
+
+function radio<K extends "afterClose" | "newTab" | "startup" | "permissions">(
+  key: K,
+  options: [Settings[K], string][],
+): string {
+  return `<div class="choices">${options
+    .map(
+      ([value, label]) => `<label class="choice">
+        <input type="radio" name="${key}" value="${value}" data-setting="${key}" ${state.settings[key] === value ? "checked" : ""} />
+        <span>${label}</span></label>`,
+    )
+    .join("")}</div>`;
+}
+
+function renderSettings(): string {
+  const actions = Object.keys(ACTION_LABELS) as GestureAction[];
+  const gestures = Object.entries(state.settings.gestures)
+    .map(
+      ([dirs, action]) => `<div class="gesture-row">
+        <span class="gesture-arrows">${arrowsOf(dirs)}</span>
+        <select data-gesture="${dirs}">${actions
+          .map((a) => `<option value="${a}" ${a === action ? "selected" : ""}>${ACTION_LABELS[a]}</option>`)
+          .join("")}</select>
+      </div>`,
+    )
+    .join("");
+  return `<div class="settings">
+    <h1>設定</h1>
+    <p class="lead">もとからある動きを、どうするかだけを選びます。</p>
+    <section>
+      <h2>タブ</h2>
+      <div class="setting"><p>タブを閉じたあとに移る先</p>${radio("afterClose", [
+        ["recent", "直前に見ていたタブ"],
+        ["left", "左のタブ(上)"],
+        ["right", "右のタブ(下)"],
+      ])}</div>
+      <div class="setting"><p>新しいタブで開くもの</p>${radio("newTab", [
+        ["home", "ホーム"],
+        ["blank", "空白のページ"],
+      ])}</div>
+      <div class="setting"><p>起動したとき</p>${radio("startup", [
+        ["restore", "前回のタブを開く"],
+        ["home", "ホームを開く"],
+      ])}</div>
+    </section>
+    <section>
+      <h2>ジェスチャー</h2>
+      <p class="note">右ボタンを押したまま、ページの上をなぞります。</p>
+      <div class="gestures">${gestures}</div>
+    </section>
+    <section>
+      <h2>ページからの許可</h2>
+      <div class="setting"><p>カメラ・マイク・通知・位置情報</p>${radio("permissions", [
+        ["ask", "毎回たずねる"],
+        ["deny", "すべて断る"],
+      ])}</div>
+    </section>
+    <section class="info">
+      <h2>情報</h2>
+      <dl>
+        <dt>検索</dt><dd>Google</dd>
+        <dt>ダウンロードの保存先</dt><dd>「ダウンロード」フォルダ</dd>
+        <dt>版</dt><dd>browser ${VERSIONS.app} · CEF ${VERSIONS.cef}</dd>
+      </dl>
+    </section>
+  </div>`;
+}
+
+function renderPage(page: Page): string {
+  switch (page.kind) {
+    case "home":
+      return renderHome();
+    case "settings":
+      return renderSettings();
+    case "blank":
+      return `<div class="blank"></div>`;
+    case "search":
+      return renderSearch(page);
+    case "login":
+      return renderLogin(page);
+    case "web":
+      return renderWeb(page);
+  }
+}
+
+function renderPane(tab: Tab, inSplit: boolean): string {
+  const page = current(tab);
+  const active = tab.id === ws().activeTabId;
+  const loading = state.loadingTabId === tab.id ? "loading" : "";
+  const bar = inSplit
+    ? `<div class="pane-bar">${favicon(page)}<span>${esc(page.title)}</span>
+        <button type="button" class="pane-btn" data-action="unsplit" title="分割をやめる">${icon("close")}</button></div>`
+    : "";
+  return `<section class="pane ${active ? "active" : ""} ${loading}" data-action="focus-pane" data-id="${tab.id}">
+    ${bar}<div class="progress"></div><div class="pane-content">${renderPage(page)}</div>
+  </section>`;
+}
+
+function renderPages(): string {
+  const w = ws();
+  if (w.split) {
+    const [a, b] = w.split.map((id) => tabById(id));
+    if (a && b) return `<div class="split">${renderPane(a, true)}${renderPane(b, true)}</div>`;
+  }
+  const tab = activeTab();
+  return tab ? renderPane(tab, false) : "";
+}
+
+// ---- 描画: 重ねて出すもの(パネル・吹き出し・確認) ----
+
+function renderPanel(panel: Panel): string {
+  let title = "";
+  let body = "";
+  if (panel === "bookmarks") {
+    title = "ブックマーク";
+    body = state.bookmarks
+      .map(
+        (b) => `<button type="button" class="list-item" data-action="navigate" data-url="${b.url}">
+          ${favicon(webPage(b.url))}<span class="list-main"><span>${esc(b.title)}</span><small>${esc(b.url)}</small></span></button>`,
+      )
+      .join("");
+  } else if (panel === "history") {
+    title = "履歴";
+    body = state.history
+      .map(
+        (h) => `<button type="button" class="list-item" data-action="navigate" data-url="${h.url}">
+          <span class="list-time">${esc(h.time)}</span><span class="list-main"><span>${esc(h.title)}</span><small>${esc(h.url)}</small></span></button>`,
+      )
+      .join("");
+  } else {
+    title = "ダウンロード";
+    body = state.downloads
+      .map((d) => {
+        const done = d.progress >= 1;
+        return `<div class="list-item download">
+          <span class="list-main"><span>${esc(d.name)}</span>
+          <small>${done ? `${d.size} · 完了` : `${Math.round(d.progress * 100)}% · ${d.size}`}</small>
+          ${done ? "" : `<span class="bar"><span style="width:${d.progress * 100}%"></span></span>`}</span>
+        </div>`;
+      })
+      .join("");
+  }
+  return `<aside class="panel">
+    <header class="panel-header"><h2>${title}</h2>
+      <button type="button" class="pane-btn" data-action="close-overlay" title="閉じる">${icon("close")}</button></header>
+    <div class="panel-body">${body}</div>
+  </aside>`;
+}
+
+function renderShieldPopover(): string {
+  const tab = activeTab();
+  if (!tab) return "";
+  const page = current(tab);
+  const host = hostOf(page.url);
+  const allowed = state.allowedSites.has(host);
+  const counts = blockedCounts(page);
+  const hosts = BLOCKED_HOSTS.slice(0, Math.min(BLOCKED_HOSTS.length, counts.ads + counts.trackers));
+  return `<div class="popover shield-pop">
+    <h3>${esc(host)} で止めたもの</h3>
+    <div class="counts">
+      <div><b>${allowed ? 0 : counts.ads}</b>広告</div>
+      <div><b>${allowed ? 0 : counts.trackers}</b>追跡</div>
+    </div>
+    ${allowed ? `<p class="note">このサイトでは止めていません</p>` : `<ul>${hosts.map((h) => `<li>${h}</li>`).join("")}</ul>`}
+    <button type="button" class="pop-btn" data-action="toggle-site-block">${allowed ? "このサイトでも止める" : "このサイトでは止めない"}</button>
+  </div>`;
+}
+
+function renderUpdatePopover(): string {
+  return `<div class="popover update-pop">
+    <h3>新しい版が出ています</h3>
+    <p>CEF ${VERSIONS.latestCef}(いまは ${VERSIONS.cef})。安全のための修正が入っていることがあります。</p>
+    <div class="pop-actions">
+      <button type="button" class="pop-btn primary" data-action="show-update-steps">更新の手順</button>
+      <button type="button" class="pop-btn" data-action="dismiss-update">あとで</button>
+    </div>
+  </div>`;
+}
+
+function renderPasswordPrompt(host: string): string {
+  return `<div class="prompt">
+    <p class="prompt-title">${icon("key")}<span><b>${esc(host)}</b> のパスワードを保存しますか?</span></p>
+    <p class="note">OSの鍵の保管場所に入れます。平文では保存しません。</p>
+    <div class="pop-actions">
+      <button type="button" class="pop-btn primary" data-action="save-password" data-host="${esc(host)}">保存する</button>
+      <button type="button" class="pop-btn" data-action="dismiss-password">今回はしない</button>
+      <button type="button" class="pop-btn" data-action="never-password">このサイトでは保存しない</button>
+    </div>
+  </div>`;
+}
+
+function renderOverlay(): string {
+  const parts: string[] = [];
+  if (state.panel || state.popover) parts.push(`<div class="backdrop" data-action="close-overlay"></div>`);
+  if (state.panel) parts.push(renderPanel(state.panel));
+  if (state.popover === "shield") parts.push(renderShieldPopover());
+  if (state.popover === "update") parts.push(renderUpdatePopover());
+  if (state.passwordPrompt) parts.push(renderPasswordPrompt(state.passwordPrompt));
+  return parts.join("");
+}
+
+function render(): void {
+  stripEl.innerHTML = renderStrip();
+  pagesEl.innerHTML = renderPages();
+  overlayEl.innerHTML = renderOverlay();
+  const tab = activeTab();
+  document.title = tab ? `${current(tab).title} — browser(完成図)` : "browser(完成図)";
+}
+
+// ---- 入力を受ける ----
+
+document.addEventListener("click", (e) => {
+  const target = (e.target as HTMLElement).closest<HTMLElement>("[data-action]");
+  if (!target) return;
+  const action = target.dataset.action!;
+  const id = Number(target.dataset.id);
+  const tab = activeTab();
+
+  switch (action) {
+    case "back":
+      if (tab) goBack(tab);
+      break;
+    case "forward":
+      if (tab) goForward(tab);
+      break;
+    case "reload":
+      if (tab) showLoading(tab);
+      break;
+    case "activate-tab":
+      activate(id);
+      // 分割の外のタブを選んだら、分割をやめて、そのタブだけを表示する
+      if (ws().split && !ws().split!.includes(id)) ws().split = null;
+      break;
+    case "close-tab":
+      closeTab(id);
+      break;
+    case "split-tab":
+      splitWith(id);
+      break;
+    case "unsplit":
+      ws().split = null;
+      break;
+    case "focus-pane":
+      if (ws().activeTabId === id) return;
+      activate(id);
+      break;
+    case "new-tab":
+      openNewTab();
+      break;
+    case "switch-workspace":
+      switchWorkspace(Number(target.dataset.index));
+      break;
+    case "navigate":
+      if (tab) navigate(tab, webPage(target.dataset.url!));
+      state.panel = null;
+      break;
+    case "open-background":
+      openNewTab(webPage(target.dataset.url!), true);
+      break;
+    case "go-home":
+      if (tab) navigate(tab, homePage());
+      state.panel = null;
+      break;
+    case "open-settings": {
+      // 設定は1つのタブで開く。もう開いていれば、そこへ移る
+      const opened = ws().tabs.find((t) => current(t).kind === "settings");
+      if (opened) activate(opened.id);
+      else openNewTab(settingsPage());
+      state.panel = null;
+      break;
+    }
+    case "panel-bookmarks":
+    case "panel-history":
+    case "panel-downloads": {
+      const panel = action.replace("panel-", "") as Panel;
+      state.panel = state.panel === panel ? null : panel;
+      state.popover = null;
+      break;
+    }
+    case "toggle-shield":
+      state.popover = state.popover === "shield" ? null : "shield";
+      state.panel = null;
+      break;
+    case "toggle-update":
+      state.popover = state.popover === "update" ? null : "update";
+      state.panel = null;
+      break;
+    case "toggle-site-block": {
+      if (!tab) break;
+      const host = hostOf(current(tab).url);
+      if (state.allowedSites.has(host)) state.allowedSites.delete(host);
+      else state.allowedSites.add(host);
+      break;
+    }
+    case "toggle-bookmark":
+      if (tab) toggleBookmark(current(tab));
+      break;
+    case "dismiss-update":
+      state.updateDismissed = true;
+      state.popover = null;
+      break;
+    case "show-update-steps":
+      state.popover = null;
+      toast("更新の手順: cef-rs の版を上げて、ビルドし直す(完成図では動きません)");
+      break;
+    case "close-overlay":
+      state.panel = null;
+      state.popover = null;
+      break;
+    case "login": {
+      const host = target.dataset.host!;
+      if (state.savedPasswords.has(host)) toast("ログインしました");
+      else state.passwordPrompt = host;
+      break;
+    }
+    case "save-password":
+      state.savedPasswords.add(target.dataset.host!);
+      state.passwordPrompt = null;
+      toast("パスワードを保存しました");
+      break;
+    case "dismiss-password":
+    case "never-password":
+      state.passwordPrompt = null;
+      break;
+    default:
+      return;
+  }
+  e.preventDefault();
+  render();
+});
+
+document.addEventListener("submit", (e) => {
+  const form = e.target as HTMLFormElement;
+  if (!form.dataset.form) return;
+  e.preventDefault();
+  const input = form.elements.namedItem("q") as HTMLInputElement;
+  const page = pageFromInput(input.value);
+  const tab = activeTab();
+  if (page && tab) {
+    navigate(tab, page);
+    render();
+  }
+});
+
+document.addEventListener("change", (e) => {
+  const el = e.target as HTMLInputElement | HTMLSelectElement;
+  if (el.dataset.setting) {
+    // ラジオボタンの値を、そのまま設定に入れる(値の候補は radio() で決めたものだけ)
+    (state.settings as unknown as Record<string, string>)[el.dataset.setting] = el.value;
+    toast("設定を変えました");
+  } else if (el.dataset.gesture) {
+    state.settings.gestures[el.dataset.gesture] = el.value as GestureAction;
+    toast(`${arrowsOf(el.dataset.gesture)} を「${ACTION_LABELS[el.value as GestureAction]}」にしました`);
+  }
+});
+
+attachGestures(pageAreaEl, trailEl, {
+  onTrack(dirs) {
+    const action = state.settings.gestures[dirs];
+    hintEl.textContent = dirs ? `${arrowsOf(dirs)}  ${action ? ACTION_LABELS[action] : "—"}` : "";
+    hintEl.classList.toggle("show", dirs !== "");
+  },
+  onEnd(dirs) {
+    hintEl.classList.remove("show");
+    if (!dirs) return;
+    const action = state.settings.gestures[dirs];
+    if (!action || action === "none") {
+      toast(`${arrowsOf(dirs)} には何も割り当てていません`);
+      return;
+    }
+    runAction(action);
+    toast(`${arrowsOf(dirs)}  ${ACTION_LABELS[action]}`);
+    render();
+  },
+});
+
+// ダウンロードの進み具合(仮)
+window.setInterval(() => {
+  let changed = false;
+  for (const d of state.downloads) {
+    if (d.progress >= 1) continue;
+    d.progress = Math.min(1, d.progress + 0.03);
+    changed = true;
+    if (d.progress >= 1) toast(`ダウンロードが終わりました: ${d.name}`);
+  }
+  if (!changed) return;
+  // パネルを開いていないときは、帯のしるしだけを描き直せば足りるが、完成図なので全体を描き直す
+  // (入力欄を書き換えないよう、アドレスバーに文字を打っている間は描き直さない)
+  if (document.activeElement?.tagName === "INPUT") return;
+  render();
+}, 600);
+
+render();

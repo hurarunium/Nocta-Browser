@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>browser(完成図)</title>
+  </head>
+  <body>
+    <!-- クリックできる完成図(仮のデータ)。npm run dev のあと /mockup.html で開く -->
+    <div class="window">
+      <aside id="strip" class="strip"></aside>
+      <main id="page-area" class="page-area">
+        <div id="pages" class="pages"></div>
+        <svg class="trail" aria-hidden="true"><polyline id="trail-line" points="" /></svg>
+        <div id="gesture-hint" class="gesture-hint"></div>
+        <div id="toast" class="toast"></div>
+      </main>
+      <div id="overlay" class="overlay"></div>
+    </div>
+    <script type="module" src="./src/mockup/main.ts"></script>
+  </body>
+</html>
