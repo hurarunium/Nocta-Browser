@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "macos")]
 #[path = "../shared/mod.rs"]
+#[allow(dead_code)] // 共有部分のうち、本体のプロセスだけが使うものがある
 mod shared;
 
 #[cfg(target_os = "macos")]

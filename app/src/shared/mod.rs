@@ -10,16 +10,35 @@ pub mod scheme;
 pub mod state;
 
 #[cfg(target_os = "macos")]
-compile_error!(
-    "Macでは、NSApplicationの準備(cefsimpleの mac/mod.rs に当たる処理)がまだ無い。Phase 0のMacの作業で入れる"
-);
+pub mod mac;
 
+/// CEFの本体を読み込んだ印。Macでは、これを手放すとCEFの本体が外れるので、終わるまで持っておく
+#[cfg(target_os = "macos")]
+pub type Library = library_loader::LibraryLoader;
+
+#[cfg(not(target_os = "macos"))]
 pub struct Library;
 
-/// CEFのAPIの版を初期化する
+/// CEFの本体を読み込み、APIの版を初期化する(本体のプロセス用)
 pub fn load_cef() -> Library {
+    // Macでは、CEFの本体(フレームワーク)を .app の Contents/Frameworks から読み込む
+    #[cfg(target_os = "macos")]
+    let library = {
+        let exe = std::env::current_exe().expect("実行ファイルの場所が分かりませんでした");
+        let loader = library_loader::LibraryLoader::new(&exe, false);
+        assert!(loader.load(), "CEFの本体を読み込めませんでした");
+        loader
+    };
+    #[cfg(not(target_os = "macos"))]
+    let library = Library;
+
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
-    Library
+
+    // Macでは、CEFに触る前に NSApplication を CEF向けのクラスで作る
+    #[cfg(target_os = "macos")]
+    mac::setup_application();
+
+    library
 }
 
 /// プロフィールのデータ(Cookie・キャッシュなど)の置き場所。リポジトリの外に置く
@@ -63,6 +82,10 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         1,
         "CEFを初期化できませんでした"
     );
+
+    // Macでは、アプリのデリゲートとメニュー(⌘Q・⌘C など)を付ける
+    #[cfg(target_os = "macos")]
+    let _delegate = mac::setup_app_delegate();
 
     run_message_loop();
     shutdown();

@@ -39,6 +39,18 @@ pub fn all_closed() -> bool {
     with_state(|state| state.ui.is_none() && state.page.is_none())
 }
 
+/// 開いているブラウザすべてに、閉じるよう頼む(Macの「終了」から呼ぶ)。
+/// 2つとも閉じると、`client.rs` の on_before_close がメッセージループを抜ける
+#[allow(dead_code)] // Windowsでは使わない
+pub fn close_all_browsers() {
+    let browsers = with_state(|state| [state.ui.clone(), state.page.clone()]);
+    for browser in browsers.into_iter().flatten() {
+        if let Some(host) = browser.host() {
+            host.close_browser(0);
+        }
+    }
+}
+
 pub fn page_browser() -> Option<Browser> {
     with_state(|state| state.page.clone())
 }

@@ -23,7 +23,8 @@ wrap_app! {
                 | SchemeOptions::SECURE.get_raw()
                 | SchemeOptions::CORS_ENABLED.get_raw()
                 | SchemeOptions::FETCH_ENABLED.get_raw();
-            registrar.add_custom_scheme(Some(&CefString::from(scheme::SCHEME)), options);
+            // 引数の整数の型は、OSで違う(Windowsはu32、Macはi32)。どちらでも通るよう `as _` で合わせる
+            registrar.add_custom_scheme(Some(&CefString::from(scheme::SCHEME)), options as _);
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {

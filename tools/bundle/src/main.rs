@@ -30,20 +30,18 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn build(output: &std::path::Path, _release: bool) -> anyhow::Result<PathBuf> {
-    // Macの .app のまとめ方は、Phase 0のMacの作業で確かめる
+fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
+    // cef-rs の build_bundle は、デバッグ版(target/debug)だけをまとめる
+    if release {
+        anyhow::bail!("Macの --release は、まだ用意していません(cef-rsの build_bundle がデバッグ版だけをまとめるため)");
+    }
     use cef::build_util::mac::*;
     let info = BundleInfo {
         name: APP_NAME.to_string(),
         identifier: format!("com.hurarunium.{APP_NAME}"),
         display_name: APP_NAME.to_string(),
         development_region: "English".to_string(),
-        version: semver_version(),
+        version: semver::Version::new(0, 1, 0),
     };
     Ok(build_bundle(output, APP_NAME, info)?)
-}
-
-#[cfg(target_os = "macos")]
-fn semver_version() -> cef::build_util::mac::Version {
-    cef::build_util::mac::Version::new(0, 1, 0)
 }

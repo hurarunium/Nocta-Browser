@@ -7,3 +7,7 @@ publish.workspace = true
 [dependencies]
 cef = { workspace = true, features = ["build-util", "sandbox"] }
 anyhow = { workspace = true }
+
+# Macの Info.plist に書く版(cef-rs の BundleInfo が semver の型を使う)
+[target.'cfg(target_os = "macos")'.dependencies]
+semver = "1"
