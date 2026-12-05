@@ -33,7 +33,16 @@ import { arrowsOf, attachGestures } from "./gesture";
 import { icon } from "./icons";
 
 type Panel = "bookmarks" | "history" | "downloads";
-type Popover = "shield" | "update" | "workspaces";
+type Popover = "shield" | "update" | "workspaces" | "menu";
+
+// 窓のボタン(最小化・最大化・閉じる)の置き方は、OSで変える。Windowsは上の帯の右端、Macは左端。
+// 完成図では、開いた環境から決め、URLの ?os=mac / ?os=windows で切り替えて試せる。
+type Os = "windows" | "mac";
+const OS: Os = (() => {
+  const param = new URLSearchParams(location.search).get("os");
+  if (param === "mac" || param === "windows") return param;
+  return /Mac/i.test(navigator.userAgent) ? "mac" : "windows";
+})();
 
 interface State {
   workspaces: Workspace[];
@@ -258,7 +267,23 @@ function toggleBookmark(page: Page): void {
 
 // ---- 描画: 左の帯 ----
 
-// ページの上の横長の帯: 戻る・進む・再読み込みと、アドレスバーを1行に並べる
+// 窓の上の帯(窓の幅いっぱい): 左から ロゴ(メニュー)・戻る・進む・再読み込み・アドレスバー・ダウンロード。
+// 窓のボタンは、Windowsは右端、Macは左端に置く。本物では、ボタンのない所をつかんで窓を動かせるようにする
+function renderWindowButtons(): string {
+  if (OS === "mac") {
+    return `<div class="traffic">
+      <button type="button" class="traffic-btn close" data-action="window-control" title="閉じる"></button>
+      <button type="button" class="traffic-btn min" data-action="window-control" title="しまう"></button>
+      <button type="button" class="traffic-btn max" data-action="window-control" title="フルスクリーン"></button>
+    </div>`;
+  }
+  return `<div class="win-controls">
+    <button type="button" class="win-btn" data-action="window-control" title="最小化"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button>
+    <button type="button" class="win-btn" data-action="window-control" title="最大化"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9"/></svg></button>
+    <button type="button" class="win-btn close" data-action="window-control" title="閉じる"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+  </div>`;
+}
+
 function renderToolbar(): string {
   const tab = activeTab();
   const page = tab ? current(tab) : undefined;
@@ -277,7 +302,12 @@ function renderToolbar(): string {
     : `<button type="button" class="addr-btn star ${bookmarked ? "on" : ""}" data-action="toggle-bookmark" title="ブックマーク">${icon("star")}</button>`;
   const address = page && !isInternal ? page.url : "";
 
+  const downloading = state.downloads.some((d) => d.progress < 1);
+
   return `
+    ${OS === "mac" ? renderWindowButtons() : ""}
+    <button type="button" class="app-logo ${state.popover === "menu" ? "on" : ""}" data-action="toggle-menu"
+      title="メニュー" aria-label="メニュー(ロゴは仮。名前が決まったら作る)"><span class="logo-mark"></span></button>
     <div class="nav">
       <button type="button" class="nav-btn" data-action="back" ${tab && tab.index > 0 ? "" : "disabled"} title="戻る">${icon("back")}</button>
       <button type="button" class="nav-btn" data-action="forward" ${tab && tab.index < tab.history.length - 1 ? "" : "disabled"} title="進む">${icon("forward")}</button>
@@ -287,13 +317,14 @@ function renderToolbar(): string {
       ${shield}
       <input name="q" value="${esc(address)}" placeholder="検索するか、URLを入力" spellcheck="false" />
       ${star}
-    </form>`;
+    </form>
+    <button type="button" class="tool-btn ${state.panel === "downloads" ? "on" : ""}" data-action="panel-downloads" title="ダウンロード">
+      ${icon("download")}${downloading ? `<span class="badge"></span>` : ""}</button>
+    ${OS === "windows" ? renderWindowButtons() : ""}`;
 }
 
 // 左の帯: ワークスペース・タブ・下のボタン
 function renderStrip(): string {
-  const downloading = state.downloads.some((d) => d.progress < 1);
-
   const w = ws();
   const tabs = w.tabs
     .map((t) => {
@@ -327,17 +358,14 @@ function renderStrip(): string {
       ["home", "go-home", "ホーム"],
       ["bookmark", "panel-bookmarks", "ブックマーク"],
       ["clock", "panel-history", "履歴"],
-      ["download", "panel-downloads", "ダウンロード"],
       ["settings", "open-settings", "設定"],
     ] as const
   )
     .map(([name, action, label]) => {
       const on =
         (action === "panel-bookmarks" && state.panel === "bookmarks") ||
-        (action === "panel-history" && state.panel === "history") ||
-        (action === "panel-downloads" && state.panel === "downloads");
-      const badge = action === "panel-downloads" && downloading ? `<span class="badge"></span>` : "";
-      return `<button type="button" class="dock-btn ${on ? "on" : ""}" data-action="${action}" title="${label}">${icon(name)}${badge}</button>`;
+        (action === "panel-history" && state.panel === "history");
+      return `<button type="button" class="dock-btn ${on ? "on" : ""}" data-action="${action}" title="${label}">${icon(name)}</button>`;
     })
     .join("");
 
@@ -652,11 +680,40 @@ function renderPanel(panel: Panel): string {
       })
       .join("");
   }
-  return `<aside class="panel">
+  return `<aside class="panel panel-${panel}">
     <header class="panel-header"><h2>${title}</h2>
       <button type="button" class="pane-btn" data-action="close-overlay" title="閉じる">${icon("close")}</button></header>
     <div class="panel-body">${body}</div>
   </aside>`;
+}
+
+/** 上の帯のボタンの真下に出すための style。ボタンが見つからなければ、CSS の位置のまま */
+function anchorBelow(selector: string): string {
+  const r = toolbarEl.querySelector(selector)?.getBoundingClientRect();
+  return r ? `style="top:${Math.round(r.bottom + 4)}px;left:${Math.round(r.left)}px"` : "";
+}
+
+function renderAppMenu(): string {
+  const items = (
+    [
+      ["tab", "new-tab", "新しいタブ"],
+      ["home", "go-home", "ホーム"],
+      ["bookmark", "panel-bookmarks", "ブックマーク"],
+      ["clock", "panel-history", "履歴"],
+      ["download", "panel-downloads", "ダウンロード"],
+      ["settings", "open-settings", "設定"],
+    ] as const
+  )
+    .map(
+      ([name, action, label]) =>
+        `<button type="button" class="menu-item" data-action="${action}">${icon(name)}<span>${label}</span></button>`,
+    )
+    .join("");
+  return `<div class="popover app-menu" ${anchorBelow(".app-logo")}>
+    ${items}
+    <div class="menu-sep"></div>
+    <button type="button" class="menu-item" data-action="window-control">${icon("power")}<span>終了</span></button>
+  </div>`;
 }
 
 function renderShieldPopover(): string {
@@ -667,7 +724,7 @@ function renderShieldPopover(): string {
   const allowed = state.allowedSites.has(host);
   const counts = blockedCounts(page);
   const hosts = BLOCKED_HOSTS.slice(0, Math.min(BLOCKED_HOSTS.length, counts.ads + counts.trackers));
-  return `<div class="popover shield-pop">
+  return `<div class="popover shield-pop" ${anchorBelow(".shield")}>
     <h3>${esc(host)} で止めたもの</h3>
     <div class="counts">
       <div><b>${allowed ? 0 : counts.ads}</b>広告</div>
@@ -738,6 +795,7 @@ function renderOverlay(): string {
   }
   if (state.panel) parts.push(renderPanel(state.panel));
   if (state.popover === "shield") parts.push(renderShieldPopover());
+  if (state.popover === "menu") parts.push(renderAppMenu());
   if (state.popover === "update") parts.push(renderUpdatePopover());
   if (state.passwordPrompt) parts.push(renderPasswordPrompt(state.passwordPrompt));
   return parts.join("");
@@ -760,8 +818,16 @@ document.addEventListener("click", (e) => {
   const action = target.dataset.action!;
   const id = Number(target.dataset.id);
   const tab = activeTab();
+  if (target.closest(".app-menu")) state.popover = null;
 
   switch (action) {
+    case "toggle-menu":
+      state.popover = state.popover === "menu" ? null : "menu";
+      state.panel = null;
+      break;
+    case "window-control":
+      toast("完成図では、窓のボタンは動きません");
+      break;
     case "back":
       if (tab) goBack(tab);
       break;

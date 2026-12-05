@@ -22,6 +22,7 @@
   --home-glow-2: rgba(122, 162, 247, 0.1);
   --home-grid: rgba(255, 255, 255, 0.025);
   --strip-width: 252px;
+  --titlebar-height: 40px;
   --serif: "Shippori Mincho", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", serif;
   font-family: system-ui, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
   font-size: 13px;
@@ -83,20 +84,31 @@ button {
   position: relative;
   display: grid;
   grid-template-columns: var(--strip-width) 1fr;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: var(--titlebar-height) 1fr;
   height: 100vh;
+  /* 窓の枠(上の帯・左の帯・ページの周り)は、1つの色でつなげる */
+  background: var(--strip);
 }
 
-/* ---- ページの上の横長の帯 ---- */
+/* ---- 窓の上の帯(窓の幅いっぱい) ---- */
 
 .toolbar {
-  grid-column: 2;
+  grid-column: 1 / -1;
   grid-row: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding: 8px 6px 6px;
+  padding-left: 8px;
+  user-select: none;
+}
+
+.toolbar:has(.traffic) {
+  padding-left: 14px;
+}
+
+.toolbar:not(:has(.win-controls)) {
+  padding-right: 8px;
 }
 
 .toolbar .address {
@@ -104,11 +116,119 @@ button {
   min-width: 0;
 }
 
+/* ロゴ(押すとメニュー)。ロゴは名前が決まるまでの仮の形 */
+.app-logo {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  flex: none;
+}
+
+.app-logo:hover,
+.app-logo.on {
+  background: var(--surface-2);
+}
+
+.logo-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background:
+    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.55) 0 2px, transparent 2.5px),
+    linear-gradient(135deg, var(--accent), #7aa2f7);
+}
+
+.tool-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.tool-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.tool-btn.on {
+  color: var(--accent);
+  background: var(--accent-weak);
+}
+
+.tool-btn .badge {
+  top: 5px;
+  right: 5px;
+}
+
+/* Windowsの窓のボタン(右端。高さは帯いっぱい) */
+.win-controls {
+  display: flex;
+  align-self: stretch;
+  margin-left: 2px;
+}
+
+.win-btn {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  color: var(--muted);
+}
+
+.win-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.win-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.win-btn.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+
+/* Macの窓のボタン(左端の3つの丸) */
+.traffic {
+  display: flex;
+  gap: 8px;
+  margin-right: 8px;
+}
+
+.traffic-btn {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 0.5px solid rgba(0, 0, 0, 0.2);
+}
+
+.traffic-btn.close {
+  background: #ff5f57;
+}
+
+.traffic-btn.min {
+  background: #febc2e;
+}
+
+.traffic-btn.max {
+  background: #28c840;
+}
+
 /* ---- 左の帯 ---- */
 
 .strip {
   grid-column: 1;
-  grid-row: 1 / span 2;
+  grid-row: 2;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -121,7 +241,7 @@ button {
 /* 帯の幅を変えるつまみ。縁の上に、見えない幅8pxのつかむ所を置き、触れたときだけ緑の線を出す */
 .strip-resizer {
   position: absolute;
-  top: 0;
+  top: var(--titlebar-height);
   bottom: 0;
   left: calc(var(--strip-width) - 4px);
   z-index: 5;
@@ -1271,7 +1391,7 @@ body.dragging-tab {
 
 .panel {
   position: absolute;
-  top: 6px;
+  top: var(--titlebar-height);
   bottom: 6px;
   left: var(--strip-width);
   display: flex;
@@ -1380,10 +1500,51 @@ button.list-item:hover {
 }
 
 .shield-pop {
-  /* アドレスバーの左の盾のボタンの下に出す */
+  /* アドレスバーの左の盾のボタンの下に出す(位置は main.ts の anchorBelow で決める) */
   top: 48px;
   left: calc(var(--strip-width) + 100px);
   width: 260px;
+}
+
+/* ダウンロードのパネルは、上の帯の右のボタンの下に出す */
+.panel.panel-downloads {
+  left: auto;
+  right: 6px;
+}
+
+/* ロゴのメニュー */
+.app-menu {
+  top: var(--titlebar-height);
+  left: 8px;
+  width: 220px;
+  padding: 6px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--text);
+  text-align: left;
+}
+
+.menu-item .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.menu-item:hover {
+  background: var(--surface-2);
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--line);
 }
 
 .counts {

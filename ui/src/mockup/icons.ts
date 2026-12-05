@@ -16,6 +16,8 @@ const PATHS = {
   close: '<path d="M7 7l10 10M17 7L7 17"/>',
   key: '<circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M15.5 7.5l2.5 2.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  power: '<path d="M12 4v8"/><path d="M7 6.8a7 7 0 1 0 10 0"/>',
+  tab: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9.5h17"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;
