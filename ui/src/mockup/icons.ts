@@ -18,6 +18,9 @@ const PATHS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   power: '<path d="M12 4v8"/><path d="M7 6.8a7 7 0 1 0 10 0"/>',
   tab: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9.5h17"/>',
+  zoomIn: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20M8 10.5h5M10.5 8v5"/>',
+  zoomOut: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20M8 10.5h5"/>',
+  code: '<path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;

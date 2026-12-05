@@ -33,7 +33,7 @@ import { arrowsOf, attachGestures } from "./gesture";
 import { icon } from "./icons";
 
 type Panel = "bookmarks" | "history" | "downloads";
-type Popover = "shield" | "update" | "workspaces" | "menu";
+type Popover = "shield" | "update" | "workspaces" | "menu" | "zoom";
 
 // 窓のボタン(最小化・最大化・閉じる)の置き方は、OSで変える。Windowsは上の帯の右端、Macは左端。
 // 完成図では、開いた環境から決め、URLの ?os=mac / ?os=windows で切り替えて試せる。
@@ -60,6 +60,10 @@ interface State {
   settings: Settings;
   updateDismissed: boolean;
   loadingTabId: number | null;
+  /** サイトごとの倍率(%)。100% のサイトは入れない */
+  zoom: Map<string, number>;
+  /** 開発者ツールを開いているか */
+  devtools: boolean;
 }
 
 const state: State = {
@@ -76,6 +80,8 @@ const state: State = {
   settings: structuredClone(DEFAULT_SETTINGS),
   updateDismissed: false,
   loadingTabId: null,
+  zoom: new Map(),
+  devtools: false,
 };
 
 const stripEl = document.getElementById("strip")!;
@@ -85,6 +91,7 @@ const overlayEl = document.getElementById("overlay")!;
 const toastEl = document.getElementById("toast")!;
 const hintEl = document.getElementById("gesture-hint")!;
 const pageAreaEl = document.getElementById("page-area")!;
+const devtoolsEl = document.getElementById("devtools")!;
 const trailEl = document.getElementById("trail-line") as unknown as SVGPolylineElement;
 
 // ---- 状態を読む小さな道具 ----
@@ -265,6 +272,49 @@ function toggleBookmark(page: Page): void {
   }
 }
 
+// ---- ページの拡大・縮小 ----
+// 本物では、Ctrl(Macは ⌘)と +・-・0 を裏側で受け取り、Ctrl+ホイールは CEF のままで効く(2026-12-05の試作で確認)。
+// 倍率はサイト(ホスト)ごとに Chromium が覚え、起動し直しても続く。完成図では、仮のページに CSS の zoom をかける。
+
+/** Chrome と同じ倍率の段 */
+const ZOOM_STEPS = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
+
+/** 倍率を覚える単位。Web のページはホスト、内側のページ(ホーム・設定)はまとめて1つ */
+function zoomKey(page: Page): string {
+  return page.kind === "web" || page.kind === "search" || page.kind === "login" ? hostOf(page.url) : "app://ui";
+}
+
+function zoomOf(page: Page): number {
+  return state.zoom.get(zoomKey(page)) ?? 100;
+}
+
+let zoomBubbleTimer = 0;
+
+/** いまのタブのページの倍率を変える。step は +1・-1、0 で 100% に戻す */
+function changeZoom(step: number, showBubble: boolean): void {
+  const tab = activeTab();
+  if (!tab) return;
+  const page = current(tab);
+  const now = zoomOf(page);
+  let next = 100;
+  if (step > 0) next = ZOOM_STEPS.find((z) => z > now) ?? now;
+  if (step < 0) next = [...ZOOM_STEPS].reverse().find((z) => z < now) ?? now;
+  if (next === 100) state.zoom.delete(zoomKey(page));
+  else state.zoom.set(zoomKey(page), next);
+  // キーやホイールで変えたときは、アドレスバーの虫眼鏡から吹き出しを少しだけ出す(Chrome と同じ)
+  if (showBubble) {
+    state.popover = "zoom";
+    state.panel = null;
+    clearTimeout(zoomBubbleTimer);
+    zoomBubbleTimer = window.setTimeout(() => {
+      if (state.popover === "zoom") {
+        state.popover = null;
+        render();
+      }
+    }, 1800);
+  }
+}
+
 // ---- 描画: 左の帯 ----
 
 // 窓の上の帯(窓の幅いっぱい): 左から ロゴ(メニュー)・戻る・進む・再読み込み・アドレスバー・ダウンロード。
@@ -301,6 +351,13 @@ function renderToolbar(): string {
     ? ""
     : `<button type="button" class="addr-btn star ${bookmarked ? "on" : ""}" data-action="toggle-bookmark" title="ブックマーク">${icon("star")}</button>`;
   const address = page && !isInternal ? page.url : "";
+  // 倍率が 100% でないときだけ、アドレスバーの右に虫眼鏡を出す
+  const zoom = page ? zoomOf(page) : 100;
+  const zoomButton =
+    zoom === 100 && state.popover !== "zoom"
+      ? ""
+      : `<button type="button" class="addr-btn zoom-btn ${state.popover === "zoom" ? "on" : ""}" data-action="toggle-zoom" title="拡大・縮小: ${zoom}%">
+          ${icon(zoom >= 100 ? "zoomIn" : "zoomOut")}</button>`;
 
   const downloading = state.downloads.some((d) => d.progress < 1);
 
@@ -316,6 +373,7 @@ function renderToolbar(): string {
     <form class="address" data-form="address" autocomplete="off">
       ${shield}
       <input name="q" value="${esc(address)}" placeholder="検索するか、URLを入力" spellcheck="false" />
+      ${zoomButton}
       ${star}
     </form>
     <button type="button" class="tool-btn ${state.panel === "downloads" ? "on" : ""}" data-action="panel-downloads" title="ダウンロード">
@@ -609,7 +667,7 @@ function renderPane(tab: Tab, inSplit: boolean): string {
         <button type="button" class="pane-btn" data-action="unsplit" title="分割をやめる">${icon("close")}</button></div>`
     : "";
   return `<section class="pane ${active ? "active" : ""} ${loading}" data-action="focus-pane" data-id="${tab.id}">
-    ${bar}<div class="progress"></div><div class="pane-content">${renderPage(page)}</div>
+    ${bar}<div class="progress"></div><div class="pane-content"><div class="zoomed" style="zoom:${zoomOf(page) / 100}">${renderPage(page)}</div></div>
   </section>`;
 }
 
@@ -664,10 +722,15 @@ function renderPanel(panel: Panel): string {
   </aside>`;
 }
 
-/** 上の帯のボタンの真下に出すための style。ボタンが見つからなければ、CSS の位置のまま */
-function anchorBelow(selector: string): string {
+/**
+ * 上の帯のボタンの真下に出すための style。ボタンが見つからなければ、CSS の位置のまま。
+ * 窓が狭いときに右へはみ出さないよう、吹き出しの幅(width)の分だけ左へ寄せる
+ */
+function anchorBelow(selector: string, width: number): string {
   const r = toolbarEl.querySelector(selector)?.getBoundingClientRect();
-  return r ? `style="top:${Math.round(r.bottom + 4)}px;left:${Math.round(r.left)}px"` : "";
+  if (!r) return "";
+  const left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - width - 8));
+  return `style="top:${Math.round(r.bottom + 4)}px;left:${left}px"`;
 }
 
 function renderAppMenu(): string {
@@ -690,12 +753,42 @@ function renderAppMenu(): string {
         `<button type="button" class="menu-item" data-action="${action}">${icon(name)}<span>${label}</span></button>`,
     )
     .join("");
-  return `<div class="popover app-menu" ${anchorBelow(".app-logo")}>
+  const tab = activeTab();
+  const zoom = tab ? zoomOf(current(tab)) : 100;
+  // 拡大・縮小は、メニューを閉じずに何度も押せるよう、1行に − 倍率 + を並べる(Chrome と同じ)
+  const zoomRow = `<div class="menu-zoom">
+      <span>拡大・縮小</span>
+      <button type="button" class="menu-zoom-btn" data-action="zoom-out" title="縮小(Ctrl+-)">−</button>
+      <button type="button" class="menu-zoom-value" data-action="zoom-reset" title="100% に戻す(Ctrl+0)">${zoom}%</button>
+      <button type="button" class="menu-zoom-btn" data-action="zoom-in" title="拡大(Ctrl++)">+</button>
+    </div>`;
+  const devtools = `<button type="button" class="menu-item" data-action="toggle-devtools">${icon("code")}<span>開発者ツール</span><kbd>F12</kbd></button>`;
+  return `<div class="popover app-menu" ${anchorBelow(".app-logo", 220)}>
     ${workspace}
     <div class="menu-sep"></div>
     ${items}
     <div class="menu-sep"></div>
+    ${zoomRow}
+    ${devtools}
+    <div class="menu-sep"></div>
     <button type="button" class="menu-item" data-action="window-control">${icon("power")}<span>終了</span></button>
+  </div>`;
+}
+
+function renderZoomPopover(): string {
+  const tab = activeTab();
+  if (!tab) return "";
+  const page = current(tab);
+  const zoom = zoomOf(page);
+  const where = zoomKey(page) === "app://ui" ? "このブラウザの画面" : hostOf(page.url);
+  return `<div class="popover zoom-pop" ${anchorBelow(".zoom-btn", 250)}>
+    <p class="zoom-where">${esc(where)}</p>
+    <div class="zoom-row">
+      <b>${zoom}%</b>
+      <button type="button" class="pop-btn" data-action="zoom-out" title="縮小">−</button>
+      <button type="button" class="pop-btn" data-action="zoom-in" title="拡大">+</button>
+      <button type="button" class="pop-btn" data-action="zoom-reset">リセット</button>
+    </div>
   </div>`;
 }
 
@@ -707,7 +800,7 @@ function renderShieldPopover(): string {
   const allowed = state.allowedSites.has(host);
   const counts = blockedCounts(page);
   const hosts = BLOCKED_HOSTS.slice(0, Math.min(BLOCKED_HOSTS.length, counts.ads + counts.trackers));
-  return `<div class="popover shield-pop" ${anchorBelow(".shield")}>
+  return `<div class="popover shield-pop" ${anchorBelow(".shield", 260)}>
     <h3>${esc(host)} で止めたもの</h3>
     <div class="counts">
       <div><b>${allowed ? 0 : counts.ads}</b>広告</div>
@@ -779,9 +872,56 @@ function renderOverlay(): string {
   if (state.panel) parts.push(renderPanel(state.panel));
   if (state.popover === "shield") parts.push(renderShieldPopover());
   if (state.popover === "menu") parts.push(renderAppMenu());
+  if (state.popover === "zoom") parts.push(renderZoomPopover());
   if (state.popover === "update") parts.push(renderUpdatePopover());
   if (state.passwordPrompt) parts.push(renderPasswordPrompt(state.passwordPrompt));
   return parts.join("");
+}
+
+// ---- 開発者ツール(完成図の仮の絵) ----
+// 本物では、F12 と Ctrl+Shift+I(Macは ⌘⌥I)を裏側で受け取り、別の窓で開くところまで試作で確かめた(2026-12-05)。
+// 出し方は「別の窓」に決めた(2026-12-05。右・下に並べる形と完成図で比べたうえで)。
+// 完成図では、ページの右下に浮かぶ窓として描く。
+
+function renderDevtools(): string {
+  if (!state.devtools) return "";
+  const tab = activeTab();
+  const page = tab ? current(tab) : undefined;
+  const title = page ? (page.kind === "web" || page.kind === "search" || page.kind === "login" ? page.url : `app://ui/${page.kind}`) : "";
+  const tabs = ["Elements", "Console", "Sources", "Network", "Performance", "Application"]
+    .map((name, i) => `<span class="dt-tab ${i === 0 ? "on" : ""}">${name}</span>`)
+    .join("");
+  // 要素の木と、スタイルの欄の仮の行
+  const tree = [
+    [0, "<!DOCTYPE html>"],
+    [0, '<html lang="ja">'],
+    [1, "▸ <head>…</head>"],
+    [1, "▾ <body>"],
+    [2, '▸ <header class="site-header">…</header>'],
+    [2, '▾ <main class="article">'],
+    [3, "<h1>…</h1>"],
+    [3, '▸ <div class="lines">…</div>'],
+    [2, "</main>"],
+    [1, "</body>"],
+    [0, "</html>"],
+  ]
+    .map(([depth, text], i) => `<div class="dt-line ${i === 6 ? "on" : ""}" style="padding-left:${8 + Number(depth) * 14}px">${esc(String(text))}</div>`)
+    .join("");
+  return `<div class="devtools">
+    <div class="dt-titlebar"><span>開発者ツール — ${esc(title)}</span>
+      <button type="button" class="dt-btn" data-action="toggle-devtools" title="閉じる(F12)">${icon("close")}</button></div>
+    <div class="dt-toolbar">
+      <div class="dt-tabs">${tabs}</div>
+    </div>
+    <div class="dt-body">
+      <div class="dt-tree">${tree}</div>
+      <div class="dt-styles">
+        <p class="dt-head">Styles</p>
+        <div class="dt-rule"><span class="dt-sel">h1</span> {<br>&nbsp;&nbsp;font-size: <i>22px</i>;<br>&nbsp;&nbsp;margin: <i>0 0 4px</i>;<br>}</div>
+        <div class="dt-rule"><span class="dt-sel">.article</span> {<br>&nbsp;&nbsp;padding: <i>24px 32px</i>;<br>}</div>
+      </div>
+    </div>
+  </div>`;
 }
 
 function render(): void {
@@ -789,6 +929,7 @@ function render(): void {
   toolbarEl.innerHTML = renderToolbar();
   pagesEl.innerHTML = renderPages();
   overlayEl.innerHTML = renderOverlay();
+  devtoolsEl.innerHTML = renderDevtools();
   const tab = activeTab();
   document.title = tab ? `${current(tab).title} — browser(完成図)` : "browser(完成図)";
 }
@@ -801,12 +942,30 @@ document.addEventListener("click", (e) => {
   const action = target.dataset.action!;
   const id = Number(target.dataset.id);
   const tab = activeTab();
-  if (target.closest(".app-menu")) state.popover = null;
+  if (target.closest(".app-menu") && !target.closest(".menu-zoom")) state.popover = null;
 
   switch (action) {
     case "toggle-menu":
       state.popover = state.popover === "menu" ? null : "menu";
       state.panel = null;
+      break;
+    case "toggle-zoom":
+      state.popover = state.popover === "zoom" ? null : "zoom";
+      state.panel = null;
+      clearTimeout(zoomBubbleTimer);
+      break;
+    case "zoom-in":
+    case "zoom-out":
+    case "zoom-reset": {
+      // メニューや吹き出しの中で押したときは、閉じずに続けて押せるようにする
+      changeZoom(action === "zoom-in" ? 1 : action === "zoom-out" ? -1 : 0, false);
+      if (target.closest(".menu-zoom")) state.popover = "menu";
+      else if (target.closest(".zoom-pop")) state.popover = "zoom";
+      clearTimeout(zoomBubbleTimer);
+      break;
+    }
+    case "toggle-devtools":
+      state.devtools = !state.devtools;
       break;
     case "window-control":
       toast("完成図では、窓のボタンは動きません");
@@ -940,6 +1099,40 @@ document.addEventListener("click", (e) => {
 });
 
 // ワークスペースのモーダルを開いている間のキー: 数字で選び、Esc で閉じる
+// 拡大・縮小と開発者ツールのキー。本物では裏側(Rust)で受け取る(app/src/shared/keyboard.rs)
+document.addEventListener("keydown", (e) => {
+  const mac = /Mac/i.test(navigator.userAgent);
+  const mod = mac ? e.metaKey : e.ctrlKey;
+  let handled = true;
+  if (e.key === "F12" || (e.code === "KeyI" && (mac ? e.metaKey && e.altKey : e.ctrlKey && e.shiftKey))) {
+    state.devtools = !state.devtools;
+  } else if (mod && (e.key === "+" || e.key === "=" || e.key === ";")) {
+    changeZoom(1, true);
+  } else if (mod && (e.key === "-" || e.key === "_")) {
+    changeZoom(-1, true);
+  } else if (mod && e.key === "0") {
+    changeZoom(0, true);
+  } else {
+    handled = false;
+  }
+  if (!handled) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  render();
+});
+
+// Ctrl+ホイール(Macは ⌘+ホイール)。本物では CEF のままで効く
+pageAreaEl.addEventListener(
+  "wheel",
+  (e) => {
+    if (!(e.ctrlKey || e.metaKey) || (e.target as Element).closest(".devtools")) return;
+    e.preventDefault();
+    changeZoom(e.deltaY < 0 ? 1 : -1, true);
+    render();
+  },
+  { passive: false },
+);
+
 document.addEventListener("keydown", (e) => {
   if (state.popover !== "workspaces") return;
   if (e.key === "Escape") {

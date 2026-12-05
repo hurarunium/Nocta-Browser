@@ -661,6 +661,11 @@ body.dragging-tab {
   overflow-y: auto;
 }
 
+/* ページの倍率(CSS の zoom)。中身の高さが足りないときも、ページの地を下まで敷く */
+.zoomed {
+  min-height: 100%;
+}
+
 /* 仮のWebページ(普通のサイトは明るいことが多いので、明るい色で描く) */
 .site {
   min-height: 100%;
@@ -1521,6 +1526,48 @@ button.list-item:hover {
   background: var(--surface-2);
 }
 
+.menu-item kbd {
+  margin-left: auto;
+  color: var(--faint);
+  font: 11px ui-monospace, monospace;
+}
+
+/* メニューの拡大・縮小の行(− 倍率 +) */
+.menu-zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 10px;
+  color: var(--text);
+}
+
+.menu-zoom span {
+  flex: 1;
+}
+
+.menu-zoom-btn,
+.menu-zoom-value {
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.menu-zoom-btn {
+  width: 28px;
+  font-size: 15px;
+}
+
+.menu-zoom-value {
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-zoom-btn:hover,
+.menu-zoom-value:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
 .menu-sep {
   height: 1px;
   margin: 6px 4px;
@@ -1604,4 +1651,183 @@ button.list-item:hover {
 .pop-btn.primary {
   border-color: var(--accent);
   background: var(--accent-weak);
+}
+
+/* ---- 拡大・縮小の吹き出し(アドレスバーの虫眼鏡の下) ---- */
+
+.addr-btn.zoom-btn {
+  width: 26px;
+  height: 24px;
+}
+
+.addr-btn.zoom-btn.on {
+  color: var(--accent);
+}
+
+.zoom-pop {
+  width: 250px;
+}
+
+.zoom-where {
+  margin: 0 0 8px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.zoom-row b {
+  flex: 1;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 開発者ツール(仮の絵) ---- */
+
+.devtools-slot {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 別の窓: ページの右下に浮かせて、窓の枠とタイトルを付ける */
+.devtools {
+  position: fixed;
+  right: 36px;
+  bottom: 36px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: min(620px, 60vw);
+  height: min(400px, 60vh);
+  overflow: hidden;
+  box-shadow: 0 20px 60px var(--shadow-strong);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: 12px ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+.dt-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 4px 0 12px;
+  background: var(--strip);
+  color: var(--muted);
+  font-family: system-ui, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+}
+
+.dt-titlebar span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dt-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 4px 0 6px;
+  border-bottom: 1px solid var(--line);
+  font-family: system-ui, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+}
+
+.dt-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.dt-tab {
+  padding: 7px 9px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dt-tab.on {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.dt-btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.dt-btn .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.dt-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.dt-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  min-height: 0;
+}
+
+.dt-tree,
+.dt-styles {
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 0;
+}
+
+.dt-styles {
+  border-left: 1px solid var(--line);
+  padding: 6px 10px;
+}
+
+.dt-line {
+  overflow: hidden;
+  color: var(--muted);
+  line-height: 1.75;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dt-line.on {
+  background: var(--accent-weak);
+  color: var(--text);
+}
+
+.dt-head {
+  margin: 0 0 6px;
+  color: var(--faint);
+}
+
+.dt-rule {
+  margin-bottom: 10px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.dt-sel {
+  color: var(--accent);
+}
+
+.dt-rule i {
+  color: var(--text);
+  font-style: normal;
 }

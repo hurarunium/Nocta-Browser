@@ -52,6 +52,8 @@ export function attachGestures(area: HTMLElement, trail: SVGPolylineElement, han
 
   area.addEventListener("mousedown", (e) => {
     if (e.button !== 2) return;
+    // 開発者ツールの上ではなぞらない(ページの上だけ)
+    if ((e.target as Element).closest(".devtools")) return;
     points = [pointOf(e)];
     lastDirs = "";
   });
