@@ -949,6 +949,115 @@ resizerEl.addEventListener("dblclick", () => {
   toast("帯の幅を元に戻しました");
 });
 
+// ---- タブの並びをドラッグで入れ替える ----
+// タブを押したまま上下に動かすと、離した所へ移る。分割で並べている2つは、まとめて動かす
+// (分割の線が、隣り合う2つのタブをつなぐ作りのため)。
+// ドラッグの間は描き直すとタブの要素が入れ替わってしまうので、描き直しを止める。
+
+interface TabDrag {
+  pointerId: number;
+  startY: number;
+  /** 動かすタブ(分割中なら2つ) */
+  moving: number[];
+  /** 4px 以上動いて、ドラッグが始まったか */
+  started: boolean;
+  /** 動かさないタブの並びの中で、入れる位置 */
+  insertAt: number;
+}
+
+let tabDrag: TabDrag | null = null;
+/** ドラッグのあとに来るクリックで、タブを選び直さないようにする */
+let suppressClick = false;
+
+const tabEl = (id: number): HTMLElement | null => stripEl.querySelector<HTMLElement>(`.tab[data-id="${id}"]`);
+
+/** ポインタの高さから、動かさないタブの並びの中の入れる位置を決める */
+function dropIndex(rest: number[], y: number): number {
+  let index = 0;
+  for (const id of rest) {
+    const rect = tabEl(id)?.getBoundingClientRect();
+    if (rect && y > rect.top + rect.height / 2) index++;
+  }
+  // 分割の2つの間には入れない(入れようとしたら、2つのあとにずらす)
+  const split = ws().split;
+  if (split && !tabDrag?.moving.includes(split[0])) {
+    const top = rest.indexOf(split[0]);
+    if (top >= 0 && rest[top + 1] === split[1] && index === top + 1) index = top + 2;
+  }
+  return index;
+}
+
+/** 入れる位置に、緑の線を出す */
+function showDropLine(rest: number[], index: number): void {
+  stripEl.querySelectorAll(".drop-before, .drop-after").forEach((el) => el.classList.remove("drop-before", "drop-after"));
+  if (index < rest.length) tabEl(rest[index])?.classList.add("drop-before");
+  else if (rest.length > 0) tabEl(rest[rest.length - 1])?.classList.add("drop-after");
+}
+
+stripEl.addEventListener("pointerdown", (e) => {
+  const target = e.target as HTMLElement;
+  const tab = target.closest<HTMLElement>(".tab");
+  if (!tab || e.button !== 0 || target.closest(".tab-btn")) return;
+  const id = Number(tab.dataset.id);
+  const split = ws().split;
+  tabDrag = {
+    pointerId: e.pointerId,
+    startY: e.clientY,
+    moving: split?.includes(id) ? [...split] : [id],
+    started: false,
+    insertAt: -1,
+  };
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (!tabDrag || e.pointerId !== tabDrag.pointerId) return;
+  if (!tabDrag.started) {
+    if (Math.abs(e.clientY - tabDrag.startY) < 4) return;
+    tabDrag.started = true;
+    document.body.classList.add("dragging-tab");
+    tabDrag.moving.forEach((id) => tabEl(id)?.classList.add("dragging"));
+  }
+  const rest = ws()
+    .tabs.map((t) => t.id)
+    .filter((id) => !tabDrag!.moving.includes(id));
+  tabDrag.insertAt = dropIndex(rest, e.clientY);
+  showDropLine(rest, tabDrag.insertAt);
+});
+
+function endTabDrag(e: PointerEvent, drop: boolean): void {
+  if (!tabDrag || e.pointerId !== tabDrag.pointerId) return;
+  const drag = tabDrag;
+  tabDrag = null;
+  document.body.classList.remove("dragging-tab");
+  if (!drag.started) return;
+  // 離した直後のクリックだけを捨てる。押した所と離した所が別の要素だとクリックが来ないので、
+  // 次の処理の順番で解除し、あとの普通のクリックまで捨てないようにする
+  suppressClick = true;
+  window.setTimeout(() => (suppressClick = false), 0);
+  if (drop && drag.insertAt >= 0) {
+    const w = ws();
+    const moving = drag.moving.map((id) => w.tabs.find((t) => t.id === id)!);
+    const rest = w.tabs.filter((t) => !drag.moving.includes(t.id));
+    rest.splice(drag.insertAt, 0, ...moving);
+    w.tabs = rest;
+  }
+  render();
+}
+window.addEventListener("pointerup", (e) => endTabDrag(e, true));
+window.addEventListener("pointercancel", (e) => endTabDrag(e, false));
+
+// ドラッグを終えた直後のクリックは捨てる(ほかのクリックの処理より先に受け取る)
+document.addEventListener(
+  "click",
+  (e) => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    e.stopPropagation();
+    e.preventDefault();
+  },
+  true,
+);
+
 // ダウンロードの進み具合(仮)
 window.setInterval(() => {
   let changed = false;
@@ -962,6 +1071,8 @@ window.setInterval(() => {
   // パネルを開いていないときは、帯のしるしだけを描き直せば足りるが、完成図なので全体を描き直す
   // (入力欄を書き換えないよう、アドレスバーに文字を打っている間は描き直さない)
   if (document.activeElement?.tagName === "INPUT") return;
+  // タブをドラッグしている間も描き直さない
+  if (tabDrag) return;
   render();
 }, 600);
 
