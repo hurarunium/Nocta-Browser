@@ -220,29 +220,66 @@ body.resizing-strip {
 }
 
 /* ワークスペース */
+/* ワークスペース: 今のものの名前と、切り替えの点 */
 .workspaces {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 6px 4px;
+}
+
+.ws-current {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ws-name {
+  overflow: hidden;
+  color: var(--ws);
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ws-current .ws-count {
+  font-size: 11px;
+}
+
+.ws-switch {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
-.ws {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 12px;
+/* 押せる範囲は18px四方、見える点は8px */
+.ws-pip {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
 }
 
-.ws:hover {
-  background: var(--surface-2);
+.ws-pip::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ws);
+  opacity: 0.4;
+  transition: opacity 0.15s, transform 0.15s;
 }
 
-.ws.active {
-  background: color-mix(in srgb, var(--ws) 16%, transparent);
-  color: var(--text);
+.ws-pip:hover::before {
+  opacity: 0.8;
+}
+
+.ws-pip.active::before {
+  opacity: 1;
+  transform: scale(1.25);
 }
 
 .ws-dot {

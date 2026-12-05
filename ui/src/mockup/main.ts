@@ -311,13 +311,20 @@ function renderStrip(): string {
     })
     .join("");
 
-  const workspaces = state.workspaces
+  // ワークスペース: 今のものだけ名前を出し、切り替えは下に並べた色の点で行う
+  // (名前を並べると、帯が狭いときに折り返したり切れたりするため)
+  const switcher = state.workspaces
     .map(
-      (x, i) => `<button type="button" class="ws ${i === state.wsIndex ? "active" : ""}" style="--ws:${x.color}"
-          data-action="switch-workspace" data-index="${i}">
-          <span class="ws-dot"></span>${esc(x.name)}<span class="ws-count">${x.tabs.length}</span></button>`,
+      (x, i) => `<button type="button" class="ws-pip ${i === state.wsIndex ? "active" : ""}" style="--ws:${x.color}"
+          data-action="switch-workspace" data-index="${i}" title="${esc(x.name)}(${x.tabs.length} タブ)"
+          aria-label="${esc(x.name)}に切り替える"></button>`,
     )
     .join("");
+  const workspaces = `
+    <div class="ws-current" style="--ws:${w.color}">
+      <span class="ws-name">${esc(w.name)}</span><span class="ws-count">${w.tabs.length}</span>
+    </div>
+    <div class="ws-switch">${switcher}</div>`;
 
   const update = state.updateDismissed
     ? ""
