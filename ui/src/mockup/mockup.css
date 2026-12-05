@@ -278,7 +278,6 @@ body.resizing-strip {
 }
 
 .nav-btn,
-.dock-btn,
 .pane-btn,
 .addr-btn,
 .tab-btn {
@@ -294,7 +293,6 @@ body.resizing-strip {
 }
 
 .nav-btn:hover:not(:disabled),
-.dock-btn:hover,
 .pane-btn:hover,
 .addr-btn:hover,
 .tab-btn:hover {
@@ -372,8 +370,15 @@ body.resizing-strip {
 }
 
 /* ワークスペース */
-/* 下のボタンの行の、ワークスペースのボタン(今の色の点だけ) */
-.ws-btn .ws-dot {
+/* メニューの、ワークスペースの行の点(アイコンと同じ幅にそろえる) */
+.menu-ws-dot {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+.menu-ws-dot .ws-dot {
   width: 9px;
   height: 9px;
 }
@@ -557,31 +562,6 @@ body.dragging-tab {
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-}
-
-.dock {
-  display: flex;
-  justify-content: space-between;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
-}
-
-.dock-btn {
-  position: relative;
-  /* 6つ並ぶので、帯が狭いときは縮める */
-  flex: 0 1 34px;
-  min-width: 0;
-  height: 30px;
-}
-
-.dock-btn .icon {
-  width: 17px;
-  height: 17px;
-}
-
-.dock-btn.on {
-  color: var(--accent);
-  background: var(--accent-weak);
 }
 
 .badge {
@@ -1581,7 +1561,7 @@ button.list-item:hover {
 }
 
 .update-pop {
-  bottom: 52px;
+  bottom: 44px;
   left: 10px;
   width: 280px;
 }

@@ -343,38 +343,15 @@ function renderStrip(): string {
     })
     .join("");
 
-  // ワークスペースは目立たせないため、帯には名前を出さず、下のボタンの行に今の色の点を1つだけ置く。
-  // 押すと、ワークスペースを選ぶモーダルが開く
-  const wsButton = `<button type="button" class="dock-btn ws-btn ${state.popover === "workspaces" ? "on" : ""}"
-      style="--ws:${w.color}" data-action="toggle-workspaces" title="ワークスペース: ${esc(w.name)}"
-      aria-label="ワークスペースを選ぶ(いまは ${esc(w.name)})"><span class="ws-dot"></span></button>`;
-
   const update = state.updateDismissed
     ? ""
     : `<button type="button" class="update" data-action="toggle-update"><span class="update-dot"></span>更新があります</button>`;
-
-  const dock = (
-    [
-      ["home", "go-home", "ホーム"],
-      ["bookmark", "panel-bookmarks", "ブックマーク"],
-      ["clock", "panel-history", "履歴"],
-      ["settings", "open-settings", "設定"],
-    ] as const
-  )
-    .map(([name, action, label]) => {
-      const on =
-        (action === "panel-bookmarks" && state.panel === "bookmarks") ||
-        (action === "panel-history" && state.panel === "history");
-      return `<button type="button" class="dock-btn ${on ? "on" : ""}" data-action="${action}" title="${label}">${icon(name)}</button>`;
-    })
-    .join("");
 
   return `
     <div class="tabs">${tabs}</div>
     <button type="button" class="new-tab" data-action="new-tab">${icon("plus")}新しいタブ</button>
     <div class="spacer"></div>
-    ${update}
-    <nav class="dock">${wsButton}${dock}</nav>`;
+    ${update}`;
 }
 
 // ---- 描画: 右のページ(仮の絵) ----
@@ -694,6 +671,10 @@ function anchorBelow(selector: string): string {
 }
 
 function renderAppMenu(): string {
+  // ワークスペースは目立たせないため、メニューの先頭に今の色の点と名前を1行だけ置く。押すとモーダルで選ぶ
+  const w = ws();
+  const workspace = `<button type="button" class="menu-item" data-action="toggle-workspaces" style="--ws:${w.color}">
+      <span class="menu-ws-dot"><span class="ws-dot"></span></span><span>ワークスペース: ${esc(w.name)}</span></button>`;
   const items = (
     [
       ["tab", "new-tab", "新しいタブ"],
@@ -710,6 +691,8 @@ function renderAppMenu(): string {
     )
     .join("");
   return `<div class="popover app-menu" ${anchorBelow(".app-logo")}>
+    ${workspace}
+    <div class="menu-sep"></div>
     ${items}
     <div class="menu-sep"></div>
     <button type="button" class="menu-item" data-action="window-control">${icon("power")}<span>終了</span></button>
