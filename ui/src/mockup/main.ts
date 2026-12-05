@@ -32,7 +32,7 @@ import { arrowsOf, attachGestures } from "./gesture";
 import { icon } from "./icons";
 
 type Panel = "bookmarks" | "history" | "downloads";
-type Popover = "shield" | "update";
+type Popover = "shield" | "update" | "workspaces";
 
 interface State {
   workspaces: Workspace[];
@@ -311,20 +311,11 @@ function renderStrip(): string {
     })
     .join("");
 
-  // ワークスペース: 今のものだけ名前を出し、切り替えは下に並べた色の点で行う
-  // (名前を並べると、帯が狭いときに折り返したり切れたりするため)
-  const switcher = state.workspaces
-    .map(
-      (x, i) => `<button type="button" class="ws-pip ${i === state.wsIndex ? "active" : ""}" style="--ws:${x.color}"
-          data-action="switch-workspace" data-index="${i}" title="${esc(x.name)}(${x.tabs.length} タブ)"
-          aria-label="${esc(x.name)}に切り替える"></button>`,
-    )
-    .join("");
-  const workspaces = `
-    <div class="ws-current" style="--ws:${w.color}">
-      <span class="ws-name">${esc(w.name)}</span><span class="ws-count">${w.tabs.length}</span>
-    </div>
-    <div class="ws-switch">${switcher}</div>`;
+  // ワークスペースは目立たせないため、帯には名前を出さず、下のボタンの行に今の色の点を1つだけ置く。
+  // 押すと、ワークスペースを選ぶモーダルが開く
+  const wsButton = `<button type="button" class="dock-btn ws-btn ${state.popover === "workspaces" ? "on" : ""}"
+      style="--ws:${w.color}" data-action="toggle-workspaces" title="ワークスペース: ${esc(w.name)}"
+      aria-label="ワークスペースを選ぶ(いまは ${esc(w.name)})"><span class="ws-dot"></span></button>`;
 
   const update = state.updateDismissed
     ? ""
@@ -350,12 +341,11 @@ function renderStrip(): string {
     .join("");
 
   return `
-    <div class="workspaces">${workspaces}</div>
     <div class="tabs">${tabs}</div>
     <button type="button" class="new-tab" data-action="new-tab">${icon("plus")}新しいタブ</button>
     <div class="spacer"></div>
     ${update}
-    <nav class="dock">${dock}</nav>`;
+    <nav class="dock">${wsButton}${dock}</nav>`;
 }
 
 // ---- 描画: 右のページ(仮の絵) ----
@@ -663,9 +653,41 @@ function renderPasswordPrompt(host: string): string {
   </div>`;
 }
 
+// ワークスペースを選ぶモーダル。数字のキー(1〜)でも選べ、Esc で閉じる
+function renderWorkspaceModal(): string {
+  const rows = state.workspaces
+    .map((x, i) => {
+      const titles = x.tabs
+        .slice(0, 3)
+        .map((t) => esc(current(t).title))
+        .join(" ・ ");
+      const more = x.tabs.length > 3 ? ` ほか${x.tabs.length - 3}` : "";
+      return `<button type="button" class="ws-row ${i === state.wsIndex ? "active" : ""}" style="--ws:${x.color}"
+          data-action="switch-workspace" data-index="${i}">
+          <span class="ws-dot"></span>
+          <span class="ws-row-main">
+            <span class="ws-row-name">${esc(x.name)}<span class="ws-row-count">${x.tabs.length} タブ</span></span>
+            <span class="ws-row-tabs">${titles || "タブなし"}${more}</span>
+          </span>
+          <kbd>${i + 1}</kbd>
+        </button>`;
+    })
+    .join("");
+  return `<div class="modal ws-modal" role="dialog" aria-modal="true" aria-label="ワークスペースを選ぶ">
+    <h2>ワークスペース</h2>
+    <div class="ws-rows">${rows}</div>
+  </div>`;
+}
+
 function renderOverlay(): string {
   const parts: string[] = [];
-  if (state.panel || state.popover) parts.push(`<div class="backdrop" data-action="close-overlay"></div>`);
+  if (state.popover === "workspaces") {
+    // モーダルのときは、後ろを暗くする
+    parts.push(`<div class="backdrop dim" data-action="close-overlay"></div>`);
+    parts.push(renderWorkspaceModal());
+  } else if (state.panel || state.popover) {
+    parts.push(`<div class="backdrop" data-action="close-overlay"></div>`);
+  }
   if (state.panel) parts.push(renderPanel(state.panel));
   if (state.popover === "shield") parts.push(renderShieldPopover());
   if (state.popover === "update") parts.push(renderUpdatePopover());
@@ -756,6 +778,10 @@ document.addEventListener("click", (e) => {
       state.popover = state.popover === "shield" ? null : "shield";
       state.panel = null;
       break;
+    case "toggle-workspaces":
+      state.popover = state.popover === "workspaces" ? null : "workspaces";
+      state.panel = null;
+      break;
     case "toggle-update":
       state.popover = state.popover === "update" ? null : "update";
       state.panel = null;
@@ -799,6 +825,20 @@ document.addEventListener("click", (e) => {
       break;
     default:
       return;
+  }
+  e.preventDefault();
+  render();
+});
+
+// ワークスペースのモーダルを開いている間のキー: 数字で選び、Esc で閉じる
+document.addEventListener("keydown", (e) => {
+  if (state.popover !== "workspaces") return;
+  if (e.key === "Escape") {
+    state.popover = null;
+  } else if (/^[1-9]$/.test(e.key) && Number(e.key) <= state.workspaces.length) {
+    switchWorkspace(Number(e.key) - 1);
+  } else {
+    return;
   }
   e.preventDefault();
   render();
