@@ -1,5 +1,6 @@
 //! ブラウザごとの出来事(作られた・閉じた・タイトルが変わった など)を受け取る
 
+use super::keyboard::AppKeyboardHandler;
 use super::state::{self, Role};
 use cef::*;
 
@@ -15,6 +16,11 @@ wrap_client! {
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(BrowserLifeSpanHandler::new(self.role))
+        }
+
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            // 拡大・縮小と開発者ツールのキーは、左右どちらのブラウザで押しても受け取る
+            Some(AppKeyboardHandler::new())
         }
     }
 }

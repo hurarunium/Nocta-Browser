@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 pub mod app;
 pub mod client;
+pub mod keyboard;
 pub mod scheme;
 pub mod state;
 
