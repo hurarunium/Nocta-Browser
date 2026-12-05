@@ -1,4 +1,5 @@
-/* 完成図の見た目。配色は huraru.com の色を仮に使う(地: 深い青 #080C14、差し色: 緑) */
+/* 完成図の見た目。暗い配色は huraru.com の色(地: 深い青 #080C14、差し色: 緑)。
+   明るい配色は <html data-theme="light"> で変数を差し替える(どちらにするかは main.ts の applyTheme) */
 :root {
   color-scheme: dark;
   --bg: #080c14;
@@ -11,12 +12,43 @@
   --faint: #4a5568;
   --accent: #5ed3a5;
   --accent-weak: rgba(94, 211, 165, 0.14);
+  /* 半透明の面・影など、上の色から作れないもの */
+  --glass: rgba(16, 24, 39, 0.72);
+  --pill: rgba(10, 16, 27, 0.92);
+  --dim: rgba(4, 7, 12, 0.55);
+  --shadow: rgba(0, 0, 0, 0.45);
+  --shadow-strong: rgba(0, 0, 0, 0.55);
+  --home-glow-1: rgba(94, 211, 165, 0.1);
+  --home-glow-2: rgba(122, 162, 247, 0.1);
+  --home-grid: rgba(255, 255, 255, 0.025);
   --strip-width: 252px;
   --serif: "Shippori Mincho", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", serif;
   font-family: system-ui, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
   font-size: 13px;
   background: var(--bg);
   color: var(--text);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f5f8;
+  --strip: #e9edf2;
+  --surface: #ffffff;
+  --surface-2: #dde3ea;
+  --line: #d3dae3;
+  --text: #1c2430;
+  --muted: #5b6778;
+  --faint: #98a2b0;
+  --accent: #1d9a6c;
+  --accent-weak: rgba(29, 154, 108, 0.13);
+  --glass: rgba(255, 255, 255, 0.78);
+  --pill: rgba(28, 36, 48, 0.9);
+  --dim: rgba(20, 28, 40, 0.28);
+  --shadow: rgba(20, 30, 50, 0.16);
+  --shadow-strong: rgba(20, 30, 50, 0.22);
+  --home-glow-1: rgba(29, 154, 108, 0.1);
+  --home-glow-2: rgba(80, 120, 220, 0.09);
+  --home-grid: rgba(20, 30, 50, 0.04);
 }
 
 * {
@@ -701,10 +733,10 @@ body.dragging-tab {
 .home {
   min-height: 100%;
   background:
-    radial-gradient(ellipse 60% 45% at 75% 10%, rgba(94, 211, 165, 0.1), transparent 70%),
-    radial-gradient(ellipse 50% 40% at 15% 90%, rgba(122, 162, 247, 0.1), transparent 70%),
-    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px) 0 0 / 48px 48px,
-    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px) 0 0 / 48px 48px,
+    radial-gradient(ellipse 60% 45% at 75% 10%, var(--home-glow-1), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 15% 90%, var(--home-glow-2), transparent 70%),
+    linear-gradient(var(--home-grid) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(90deg, var(--home-grid) 1px, transparent 1px) 0 0 / 48px 48px,
     var(--bg);
   color: var(--text);
 }
@@ -736,7 +768,7 @@ body.dragging-tab {
   border: 1px solid var(--line);
   border-radius: 12px;
   outline: none;
-  background: rgba(16, 24, 39, 0.75);
+  background: var(--glass);
   color: var(--text);
   font: inherit;
   font-size: 14px;
@@ -770,7 +802,7 @@ body.dragging-tab {
   border: 1px solid var(--line);
   border-top: 2px solid var(--ws);
   border-radius: 10px;
-  background: rgba(16, 24, 39, 0.7);
+  background: var(--glass);
   text-align: left;
 }
 
@@ -818,7 +850,7 @@ body.dragging-tab {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(16, 24, 39, 0.7);
+  background: var(--glass);
   color: var(--muted);
   text-align: left;
 }
@@ -991,8 +1023,8 @@ body.dragging-tab {
   left: 50%;
   padding: 8px 16px;
   border-radius: 999px;
-  background: rgba(10, 16, 27, 0.92);
-  color: var(--text);
+  background: var(--pill);
+  color: #e6ebf2;
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
@@ -1033,7 +1065,7 @@ body.dragging-tab {
 }
 
 .backdrop.dim {
-  background: rgba(4, 7, 12, 0.55);
+  background: var(--dim);
 }
 
 /* ---- ワークスペースを選ぶモーダル ---- */
@@ -1048,7 +1080,7 @@ body.dragging-tab {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--strip);
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 20px 60px var(--shadow-strong);
 }
 
 .modal h2 {
@@ -1129,7 +1161,7 @@ body.dragging-tab {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--strip);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 12px 40px var(--shadow);
 }
 
 .panel-header {
@@ -1214,7 +1246,7 @@ button.list-item:hover {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--strip);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 12px 40px var(--shadow);
 }
 
 .popover h3 {

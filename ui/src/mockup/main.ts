@@ -463,7 +463,7 @@ function renderHome(): string {
   </div>`;
 }
 
-function radio<K extends "afterClose" | "newTab" | "startup" | "permissions">(
+function radio<K extends "afterClose" | "newTab" | "startup" | "permissions" | "theme">(
   key: K,
   options: [Settings[K], string][],
 ): string {
@@ -491,6 +491,14 @@ function renderSettings(): string {
   return `<div class="settings">
     <h1>設定</h1>
     <p class="lead">もとからある動きを、どうするかだけを選びます。</p>
+    <section>
+      <h2>見た目</h2>
+      <div class="setting"><p>配色</p>${radio("theme", [
+        ["system", "システムに合わせる"],
+        ["dark", "暗い"],
+        ["light", "明るい"],
+      ])}</div>
+    </section>
     <section>
       <h2>タブ</h2>
       <div class="setting"><p>タブを閉じたあとに移る先</p>${radio("afterClose", [
@@ -862,6 +870,7 @@ document.addEventListener("change", (e) => {
   if (el.dataset.setting) {
     // ラジオボタンの値を、そのまま設定に入れる(値の候補は radio() で決めたものだけ)
     (state.settings as unknown as Record<string, string>)[el.dataset.setting] = el.value;
+    if (el.dataset.setting === "theme") saveTheme();
     toast("設定を変えました");
   } else if (el.dataset.gesture) {
     state.settings.gestures[el.dataset.gesture] = el.value as GestureAction;
@@ -888,6 +897,38 @@ attachGestures(pageAreaEl, trailEl, {
     render();
   },
 });
+
+// ---- 配色 ----
+// 設定の配色を、<html> の data-theme(dark / light)に映す。CSS はこの属性で変数を切り替える。
+// 「システムに合わせる」は、OS の明るさの設定を読み、変わったら追いかける。
+// 完成図では、帯の幅と同じく localStorage に覚えておく。
+
+const THEME_KEY = "browser-mockup.theme";
+const prefersLight = window.matchMedia("(prefers-color-scheme: light)");
+
+function applyTheme(): void {
+  const theme = state.settings.theme;
+  const resolved = theme === "system" ? (prefersLight.matches ? "light" : "dark") : theme;
+  document.documentElement.dataset.theme = resolved;
+}
+
+function saveTheme(): void {
+  applyTheme();
+  try {
+    localStorage.setItem(THEME_KEY, state.settings.theme);
+  } catch {
+    // 覚えられなくても、今の配色はそのまま使える
+  }
+}
+
+try {
+  const saved = localStorage.getItem(THEME_KEY);
+  if (saved === "system" || saved === "dark" || saved === "light") state.settings.theme = saved;
+} catch {
+  // 読めなければ、既定(システムに合わせる)のまま
+}
+applyTheme();
+prefersLight.addEventListener("change", applyTheme);
 
 // ---- 帯の幅を変える ----
 // 帯の右の縁をドラッグして幅を変え、ダブルクリックで元の幅に戻す。

@@ -78,6 +78,8 @@ export interface Settings {
   newTab: "home" | "blank";
   startup: "restore" | "home";
   permissions: "ask" | "deny";
+  /** 配色。system は OS の明るさの設定に合わせる */
+  theme: "system" | "dark" | "light";
   /** なぞる向き(U・D・L・R の並び) → すること */
   gestures: Record<string, GestureAction>;
 }
@@ -87,6 +89,7 @@ export const DEFAULT_SETTINGS: Settings = {
   newTab: "home",
   startup: "restore",
   permissions: "ask",
+  theme: "system",
   gestures: {
     DR: "closeTab",
     L: "back",
