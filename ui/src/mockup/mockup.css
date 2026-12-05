@@ -66,6 +66,40 @@ button {
   user-select: none;
 }
 
+/* 帯の幅を変えるつまみ。縁の上に、見えない幅8pxのつかむ所を置き、触れたときだけ緑の線を出す */
+.strip-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--strip-width) - 4px);
+  z-index: 5;
+  width: 8px;
+  cursor: col-resize;
+}
+
+.strip-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.strip-resizer:hover::after,
+.strip-resizer.dragging::after {
+  opacity: 0.7;
+}
+
+/* ドラッグの間は、ページの文字が選ばれたりカーソルが変わったりしないようにする */
+body.resizing-strip {
+  cursor: col-resize;
+  user-select: none;
+}
+
 .nav {
   display: flex;
   gap: 2px;

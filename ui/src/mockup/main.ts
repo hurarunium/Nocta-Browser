@@ -833,6 +833,66 @@ attachGestures(pageAreaEl, trailEl, {
   },
 });
 
+// ---- 帯の幅を変える ----
+// 帯の右の縁をドラッグして幅を変え、ダブルクリックで元の幅に戻す。
+// 幅は CSS の変数 --strip-width に入れるので、帯・ページ・パネルの位置がまとめて追いつく。
+// 完成図では、次に開いたときのために localStorage に覚えておく(使えない環境では覚えないだけ)。
+
+const STRIP_WIDTH_DEFAULT = 252;
+const STRIP_WIDTH_MIN = 200;
+const STRIP_WIDTH_MAX = 480;
+const STRIP_WIDTH_KEY = "browser-mockup.strip-width";
+
+const resizerEl = document.getElementById("strip-resizer")!;
+
+function setStripWidth(width: number, remember: boolean): void {
+  const clamped = Math.round(Math.min(STRIP_WIDTH_MAX, Math.max(STRIP_WIDTH_MIN, width)));
+  document.documentElement.style.setProperty("--strip-width", `${clamped}px`);
+  if (!remember) return;
+  try {
+    localStorage.setItem(STRIP_WIDTH_KEY, String(clamped));
+  } catch {
+    // 覚えられなくても、今の幅はそのまま使える
+  }
+}
+
+try {
+  const saved = Number(localStorage.getItem(STRIP_WIDTH_KEY));
+  if (saved) setStripWidth(saved, false);
+} catch {
+  // 読めなければ、CSS の既定の幅のまま
+}
+
+resizerEl.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  resizerEl.setPointerCapture(e.pointerId);
+  resizerEl.classList.add("dragging");
+  document.body.classList.add("resizing-strip");
+});
+
+resizerEl.addEventListener("pointermove", (e) => {
+  if (!resizerEl.hasPointerCapture(e.pointerId)) return;
+  // 帯は窓の左端から始まるので、ポインタの x がそのまま帯の幅になる
+  setStripWidth(e.clientX, false);
+});
+
+function endResize(e: PointerEvent): void {
+  if (!resizerEl.hasPointerCapture(e.pointerId)) return;
+  resizerEl.releasePointerCapture(e.pointerId);
+  resizerEl.classList.remove("dragging");
+  document.body.classList.remove("resizing-strip");
+  // 取り消し(pointercancel)の x は当てにならないので、最後に動かした幅をそのまま覚える
+  setStripWidth(parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--strip-width")), true);
+}
+resizerEl.addEventListener("pointerup", endResize);
+resizerEl.addEventListener("pointercancel", endResize);
+
+resizerEl.addEventListener("dblclick", () => {
+  setStripWidth(STRIP_WIDTH_DEFAULT, true);
+  toast("帯の幅を元に戻しました");
+});
+
 // ダウンロードの進み具合(仮)
 window.setInterval(() => {
   let changed = false;

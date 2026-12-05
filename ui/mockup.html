@@ -9,6 +9,8 @@
     <!-- クリックできる完成図(仮のデータ)。npm run dev のあと /mockup.html で開く -->
     <div class="window">
       <aside id="strip" class="strip"></aside>
+      <!-- 帯の幅を変えるつまみ(帯の右の縁)。帯の中身は描き直されるので、帯の外に置く -->
+      <div id="strip-resizer" class="strip-resizer" role="separator" aria-orientation="vertical" aria-label="タブの帯の幅" title="ドラッグで幅を変える(ダブルクリックで元に戻す)"></div>
       <main id="page-area" class="page-area">
         <div id="pages" class="pages"></div>
         <svg class="trail" aria-hidden="true"><polyline id="trail-line" points="" /></svg>
