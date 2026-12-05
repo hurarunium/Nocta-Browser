@@ -51,12 +51,32 @@ button {
   position: relative;
   display: grid;
   grid-template-columns: var(--strip-width) 1fr;
+  grid-template-rows: auto 1fr;
   height: 100vh;
+}
+
+/* ---- ページの上の横長の帯 ---- */
+
+.toolbar {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 6px 6px;
+}
+
+.toolbar .address {
+  flex: 1;
+  min-width: 0;
 }
 
 /* ---- 左の帯 ---- */
 
 .strip {
+  grid-column: 1;
+  grid-row: 1 / span 2;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -418,9 +438,12 @@ body.resizing-strip {
 /* ---- 右のページ ---- */
 
 .page-area {
+  grid-column: 2;
+  grid-row: 2;
   position: relative;
   min-width: 0;
-  padding: 6px 6px 6px 0;
+  min-height: 0;
+  padding: 0 6px 6px;
 }
 
 .pages,
@@ -1113,8 +1136,9 @@ button.list-item:hover {
 }
 
 .shield-pop {
-  top: 84px;
-  left: 10px;
+  /* アドレスバーの左の盾のボタンの下に出す */
+  top: 48px;
+  left: calc(var(--strip-width) + 100px);
   width: 260px;
 }
 
@@ -1158,7 +1182,7 @@ button.list-item:hover {
 }
 
 .prompt {
-  top: 18px;
+  top: 56px;
   right: 18px;
   width: 360px;
 }

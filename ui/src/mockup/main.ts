@@ -69,6 +69,7 @@ const state: State = {
 };
 
 const stripEl = document.getElementById("strip")!;
+const toolbarEl = document.getElementById("toolbar")!;
 const pagesEl = document.getElementById("pages")!;
 const overlayEl = document.getElementById("overlay")!;
 const toastEl = document.getElementById("toast")!;
@@ -256,7 +257,8 @@ function toggleBookmark(page: Page): void {
 
 // ---- 描画: 左の帯 ----
 
-function renderStrip(): string {
+// ページの上の横長の帯: 戻る・進む・再読み込みと、アドレスバーを1行に並べる
+function renderToolbar(): string {
   const tab = activeTab();
   const page = tab ? current(tab) : undefined;
   const isInternal = !page || page.kind === "home" || page.kind === "settings" || page.kind === "blank";
@@ -264,7 +266,6 @@ function renderStrip(): string {
   const allowed = page ? state.allowedSites.has(hostOf(page.url)) : false;
   const blocked = allowed ? 0 : counts.ads + counts.trackers;
   const bookmarked = page ? state.bookmarks.some((b) => b.url === page.url) : false;
-  const downloading = state.downloads.some((d) => d.progress < 1);
 
   const shield = isInternal
     ? ""
@@ -274,6 +275,23 @@ function renderStrip(): string {
     ? ""
     : `<button type="button" class="addr-btn star ${bookmarked ? "on" : ""}" data-action="toggle-bookmark" title="ブックマーク">${icon("star")}</button>`;
   const address = page && !isInternal ? page.url : "";
+
+  return `
+    <div class="nav">
+      <button type="button" class="nav-btn" data-action="back" ${tab && tab.index > 0 ? "" : "disabled"} title="戻る">${icon("back")}</button>
+      <button type="button" class="nav-btn" data-action="forward" ${tab && tab.index < tab.history.length - 1 ? "" : "disabled"} title="進む">${icon("forward")}</button>
+      <button type="button" class="nav-btn" data-action="reload" title="再読み込み">${icon("reload")}</button>
+    </div>
+    <form class="address" data-form="address" autocomplete="off">
+      ${shield}
+      <input name="q" value="${esc(address)}" placeholder="検索するか、URLを入力" spellcheck="false" />
+      ${star}
+    </form>`;
+}
+
+// 左の帯: ワークスペース・タブ・下のボタン
+function renderStrip(): string {
+  const downloading = state.downloads.some((d) => d.progress < 1);
 
   const w = ws();
   const tabs = w.tabs
@@ -325,16 +343,6 @@ function renderStrip(): string {
     .join("");
 
   return `
-    <div class="nav">
-      <button type="button" class="nav-btn" data-action="back" ${tab && tab.index > 0 ? "" : "disabled"} title="戻る">${icon("back")}</button>
-      <button type="button" class="nav-btn" data-action="forward" ${tab && tab.index < tab.history.length - 1 ? "" : "disabled"} title="進む">${icon("forward")}</button>
-      <button type="button" class="nav-btn" data-action="reload" title="再読み込み">${icon("reload")}</button>
-    </div>
-    <form class="address" data-form="address" autocomplete="off">
-      ${shield}
-      <input name="q" value="${esc(address)}" placeholder="検索するか、URLを入力" spellcheck="false" />
-      ${star}
-    </form>
     <div class="workspaces">${workspaces}</div>
     <div class="tabs">${tabs}</div>
     <button type="button" class="new-tab" data-action="new-tab">${icon("plus")}新しいタブ</button>
@@ -660,6 +668,7 @@ function renderOverlay(): string {
 
 function render(): void {
   stripEl.innerHTML = renderStrip();
+  toolbarEl.innerHTML = renderToolbar();
   pagesEl.innerHTML = renderPages();
   overlayEl.innerHTML = renderOverlay();
   const tab = activeTab();
