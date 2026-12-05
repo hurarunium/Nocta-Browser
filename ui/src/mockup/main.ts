@@ -9,6 +9,7 @@ import {
   INITIAL_BOOKMARKS,
   INITIAL_DOWNLOADS,
   INITIAL_HISTORY,
+  SAMPLE_HOME_PACK,
   VERSIONS,
   blankPage,
   blockedCounts,
@@ -423,10 +424,36 @@ function renderLogin(page: Page): string {
   </div>`;
 }
 
+// ---- ホームの世界観 ----
+// 情景は、時刻から4つの時間帯に分け、背景の光の色と星を変える(動きは入れない)。
+// 完成図では、時計を押すと時間帯を順に試せる(本物には入れない)。
+
+type Phase = "dawn" | "day" | "dusk" | "night";
+const PHASES: Phase[] = ["dawn", "day", "dusk", "night"];
+const PHASE_LABELS: Record<Phase, string> = { dawn: "明け方", day: "昼", dusk: "夕方", night: "夜" };
+let phaseOverride: Phase | null = null;
+
+function phaseOf(hour: number): Phase {
+  if (hour >= 5 && hour < 9) return "dawn";
+  if (hour >= 9 && hour < 16) return "day";
+  if (hour >= 16 && hour < 19) return "dusk";
+  return "night";
+}
+
+/** 日替わりの一言。同じ日なら、何度開いても同じ言葉 */
+function wordOfToday(now: Date): string {
+  const words = SAMPLE_HOME_PACK.words;
+  if (words.length === 0) return "";
+  const day = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 86_400_000);
+  return words[day % words.length];
+}
+
 function renderHome(): string {
   const now = new Date();
   const time = `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
   const date = now.toLocaleDateString("ja-JP", { month: "long", day: "numeric", weekday: "long" });
+  const phase = phaseOverride ?? phaseOf(now.getHours());
+  const usePicture = state.settings.homeBackground === "picture" && homePicture !== null;
   const cards = state.workspaces
     .map(
       (x, i) => `<button type="button" class="ws-card ${i === state.wsIndex ? "active" : ""}" style="--ws:${x.color}"
@@ -447,10 +474,12 @@ function renderHome(): string {
         ${favicon(webPage(b.url))}<span>${esc(b.title)}</span></button>`,
     )
     .join("");
-  return `<div class="home">
+  return `<div class="home phase-${phase} ${usePicture ? "has-picture" : ""}">
+    <div class="home-scene" aria-hidden="true"></div>
     <div class="home-inner">
-      <p class="home-time">${time}</p>
-      <p class="home-date">${esc(date)}</p>
+      <p class="home-time" data-action="cycle-phase" title="完成図だけ: 押すと時間帯を順に試せる(今: ${PHASE_LABELS[phase]})">${time}</p>
+      <p class="home-date">${esc(date)}<span class="home-era">${esc(SAMPLE_HOME_PACK.era)}</span></p>
+      <p class="home-words">${esc(wordOfToday(now))}</p>
       <form class="home-search" data-form="home-search" autocomplete="off">
         <input name="q" placeholder="検索するか、URLを入力" spellcheck="false" />
       </form>
@@ -459,11 +488,12 @@ function renderHome(): string {
       <h2>よく見るページ</h2>
       <div class="tiles">${tiles}</div>
       <div class="shiori-slot">詩織の入口(何をするかは、次の企画で決める)</div>
+      <p class="home-pack-note">世界: ${esc(SAMPLE_HOME_PACK.name)} — 中身は、プロフィールのフォルダの home/ から読み込む(完成図では仮の中身)</p>
     </div>
   </div>`;
 }
 
-function radio<K extends "afterClose" | "newTab" | "startup" | "permissions" | "theme">(
+function radio<K extends "afterClose" | "newTab" | "startup" | "permissions" | "theme" | "homeBackground">(
   key: K,
   options: [Settings[K], string][],
 ): string {
@@ -498,6 +528,16 @@ function renderSettings(): string {
         ["dark", "暗い"],
         ["light", "明るい"],
       ])}</div>
+      <div class="setting"><p>ホームの背景</p>${radio("homeBackground", [
+        ["scene", "時間で変わる情景"],
+        ["picture", "自分の絵"],
+      ])}
+        <label class="picture-pick">
+          <input type="file" accept="image/*" data-home-picture />
+          <span>${homePicture ? "絵を選び直す" : "絵を選ぶ"}</span>
+        </label>
+        ${homePicture ? `<button type="button" class="link-button" data-action="clear-home-picture">絵を外す</button>` : ""}
+      </div>
     </section>
     <section>
       <h2>タブ</h2>
@@ -762,6 +802,18 @@ document.addEventListener("click", (e) => {
     case "open-background":
       openNewTab(webPage(target.dataset.url!), true);
       break;
+    case "cycle-phase": {
+      const now = phaseOverride ?? phaseOf(new Date().getHours());
+      phaseOverride = PHASES[(PHASES.indexOf(now) + 1) % PHASES.length];
+      toast(`情景: ${PHASE_LABELS[phaseOverride]}(完成図だけの試し)`);
+      break;
+    }
+    case "clear-home-picture":
+      setHomePicture(null);
+      if (state.settings.homeBackground === "picture") state.settings.homeBackground = "scene";
+      rememberHomeBackground();
+      toast("ホームの絵を外しました");
+      break;
     case "go-home":
       if (tab) navigate(tab, homePage());
       state.panel = null;
@@ -871,7 +923,20 @@ document.addEventListener("change", (e) => {
     // ラジオボタンの値を、そのまま設定に入れる(値の候補は radio() で決めたものだけ)
     (state.settings as unknown as Record<string, string>)[el.dataset.setting] = el.value;
     if (el.dataset.setting === "theme") saveTheme();
+    if (el.dataset.setting === "homeBackground") rememberHomeBackground();
     toast("設定を変えました");
+  } else if (el.dataset.homePicture !== undefined) {
+    const file = (el as HTMLInputElement).files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setHomePicture(String(reader.result));
+      state.settings.homeBackground = "picture";
+      rememberHomeBackground();
+      toast("ホームの背景に絵を置きました");
+      render();
+    };
+    reader.readAsDataURL(file);
   } else if (el.dataset.gesture) {
     state.settings.gestures[el.dataset.gesture] = el.value as GestureAction;
     toast(`${arrowsOf(el.dataset.gesture)} を「${ACTION_LABELS[el.value as GestureAction]}」にしました`);
@@ -929,6 +994,49 @@ try {
 }
 applyTheme();
 prefersLight.addEventListener("change", applyTheme);
+
+// ---- ホームの絵 ----
+// 本物では、選んだ絵をプロフィールのフォルダの home/ に写して使う。
+// 完成図では、data: URL にして localStorage に覚える(大きすぎて覚えられないときは、開いている間だけ使う)。
+// 絵は CSS の変数 --home-picture に入れ、ホームを描き直すたびに長い文字列を書き直さないようにする。
+
+const HOME_PICTURE_KEY = "browser-mockup.home-picture";
+let homePicture: string | null = null;
+
+function setHomePicture(dataUrl: string | null): void {
+  homePicture = dataUrl;
+  const root = document.documentElement.style;
+  if (dataUrl) root.setProperty("--home-picture", `url("${dataUrl}")`);
+  else root.removeProperty("--home-picture");
+  try {
+    if (dataUrl) localStorage.setItem(HOME_PICTURE_KEY, dataUrl);
+    else localStorage.removeItem(HOME_PICTURE_KEY);
+  } catch {
+    toast("絵が大きいので、次に開いたときは元に戻ります");
+  }
+}
+
+const HOME_BACKGROUND_KEY = "browser-mockup.home-background";
+
+function rememberHomeBackground(): void {
+  try {
+    localStorage.setItem(HOME_BACKGROUND_KEY, state.settings.homeBackground);
+  } catch {
+    // 覚えられなくても、今の選択はそのまま使える
+  }
+}
+
+try {
+  const bg = localStorage.getItem(HOME_BACKGROUND_KEY);
+  if (bg === "scene" || bg === "picture") state.settings.homeBackground = bg;
+  const saved = localStorage.getItem(HOME_PICTURE_KEY);
+  if (saved) {
+    homePicture = saved;
+    document.documentElement.style.setProperty("--home-picture", `url("${saved}")`);
+  }
+} catch {
+  // 読めなければ、絵なし
+}
 
 // ---- 帯の幅を変える ----
 // 帯の右の縁をドラッグして幅を変え、ダブルクリックで元の幅に戻す。

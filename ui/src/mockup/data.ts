@@ -80,6 +80,8 @@ export interface Settings {
   permissions: "ask" | "deny";
   /** 配色。system は OS の明るさの設定に合わせる */
   theme: "system" | "dark" | "light";
+  /** ホームの背景。scene は時間で変わる情景、picture は自分で選んだ絵 */
+  homeBackground: "scene" | "picture";
   /** なぞる向き(U・D・L・R の並び) → すること */
   gestures: Record<string, GestureAction>;
 }
@@ -90,6 +92,7 @@ export const DEFAULT_SETTINGS: Settings = {
   startup: "restore",
   permissions: "ask",
   theme: "system",
+  homeBackground: "scene",
   gestures: {
     DR: "closeTab",
     L: "back",
@@ -97,6 +100,29 @@ export const DEFAULT_SETTINGS: Settings = {
     D: "newTab",
     UD: "reload",
   },
+};
+
+/**
+ * ホームの中身(世界観)。本物では、コードに入れず、プロフィールのフォルダの home/ に置いたファイルから読み込む
+ * (自分の世界の設定をリポジトリに載せないため)。完成図では、仮の中身を使う。
+ */
+export interface HomePack {
+  /** 世界の名前 */
+  name: string;
+  /** 日付の横に出す小さな印(その世界の暦など) */
+  era: string;
+  /** 時計の下に、日替わりで出す一言 */
+  words: string[];
+}
+
+export const SAMPLE_HOME_PACK: HomePack = {
+  name: "仮の世界",
+  era: "仮の暦",
+  words: [
+    "仮の一言。ここに、自分で決めた言葉が入る。",
+    "仮の一言 その2。日が変わると入れ替わる。",
+    "仮の一言 その3。中身は home/ のファイルに書く。",
+  ],
 };
 
 export const HOME_URL = "app://ui/home";
