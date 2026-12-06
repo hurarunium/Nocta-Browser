@@ -31,6 +31,7 @@ import {
 } from "./data";
 import { arrowsOf, attachGestures } from "./gesture";
 import { icon } from "./icons";
+import logoUrl from "../assets/nocta.svg";
 
 type Panel = "bookmarks" | "history" | "downloads";
 type Popover = "shield" | "update" | "workspaces" | "menu" | "zoom" | "tabMenu";
@@ -367,7 +368,7 @@ function renderToolbar(): string {
   return `
     ${OS === "mac" ? renderWindowButtons() : ""}
     <button type="button" class="app-logo ${state.popover === "menu" ? "on" : ""}" data-action="toggle-menu"
-      title="メニュー" aria-label="メニュー(ロゴは仮。名前が決まったら作る)"><span class="logo-mark"></span></button>
+      title="メニュー" aria-label="Nocta のメニュー"><img class="logo-mark" src="${logoUrl}" alt="" /></button>
     <div class="nav">
       <button type="button" class="nav-btn" data-action="back" ${tab && tab.index > 0 ? "" : "disabled"} title="戻る">${icon("back")}</button>
       <button type="button" class="nav-btn" data-action="forward" ${tab && tab.index < tab.history.length - 1 ? "" : "disabled"} title="進む">${icon("forward")}</button>

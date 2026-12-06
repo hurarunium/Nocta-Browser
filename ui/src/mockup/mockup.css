@@ -119,7 +119,7 @@ button {
   min-width: 0;
 }
 
-/* ロゴ(押すとメニュー)。ロゴは名前が決まるまでの仮の形 */
+/* ロゴ(押すとメニュー)。絵は src/assets/nocta.svg */
 .app-logo {
   display: grid;
   place-items: center;
@@ -135,12 +135,9 @@ button {
 }
 
 .logo-mark {
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  background:
-    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.55) 0 2px, transparent 2.5px),
-    linear-gradient(135deg, var(--accent), #7aa2f7);
+  display: block;
+  width: 20px;
+  height: 20px;
 }
 
 .tool-btn {
