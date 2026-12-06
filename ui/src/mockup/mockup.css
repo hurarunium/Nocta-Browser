@@ -449,6 +449,42 @@ body.resizing-strip {
   visibility: visible;
 }
 
+/* 閉じるボタンは、ファビコンの位置に重ねる。カーソルを合わせたタブだけ、ファビコンが×に変わる */
+.tab-lead {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.tab-close {
+  position: absolute;
+  inset: -3px;
+  display: none;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--muted);
+}
+
+.tab-close .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.tab:hover .tab-close {
+  display: grid;
+}
+
+.tab:hover .tab-lead .fav {
+  visibility: hidden;
+}
+
+.tab-close:hover {
+  background: var(--line);
+  color: var(--text);
+}
+
 /* タブのドラッグ: 動かしているタブを薄くし、入れる位置に緑の線を出す */
 .tab.dragging {
   opacity: 0.45;

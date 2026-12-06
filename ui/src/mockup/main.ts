@@ -394,9 +394,9 @@ function renderStrip(): string {
       if (w.split?.[1] === t.id) classes.push("split-bottom");
       if (state.loadingTabId === t.id) classes.push("loading");
       return `<div class="${classes.join(" ")}" data-action="activate-tab" data-id="${t.id}" title="${esc(p.title)}">
-          ${favicon(p)}<span class="tab-title">${esc(p.title)}</span>
+          <span class="tab-lead">${favicon(p)}<button type="button" class="tab-close" data-action="close-tab" data-id="${t.id}" title="閉じる">${icon("close")}</button></span>
+          <span class="tab-title">${esc(p.title)}</span>
           <button type="button" class="tab-btn" data-action="split-tab" data-id="${t.id}" title="いまのタブと並べる">${icon("split")}</button>
-          <button type="button" class="tab-btn" data-action="close-tab" data-id="${t.id}" title="閉じる">${icon("close")}</button>
         </div>`;
     })
     .join("");
@@ -1388,7 +1388,7 @@ function showDropLine(rest: number[], index: number): void {
 stripEl.addEventListener("pointerdown", (e) => {
   const target = e.target as HTMLElement;
   const tab = target.closest<HTMLElement>(".tab");
-  if (!tab || e.button !== 0 || target.closest(".tab-btn")) return;
+  if (!tab || e.button !== 0 || target.closest("button")) return;
   const id = Number(tab.dataset.id);
   const split = ws().split;
   tabDrag = {
