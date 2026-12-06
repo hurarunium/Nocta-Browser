@@ -30,7 +30,7 @@ import {
   type Workspace,
 } from "./data";
 import { arrowsOf, attachGestures } from "./gesture";
-import { icon } from "./icons";
+import { icon } from "../common/icons";
 import logoUrl from "../assets/nocta.svg";
 
 type Panel = "bookmarks" | "history" | "downloads";

@@ -2,9 +2,9 @@
 //! 使い方: `cargo run -p icon`(絵を変えたときだけ動かし、できたファイルはリポジトリに入れる)
 //!
 //! 作るもの(app/resources/ の下):
-//! - `icon/nocta.ico` … Windows の browser.exe に入れるアイコン(まとめる処理 tools/bundle が差し替える)
+//! - `icon/nocta.ico` … Windows の Nocta.exe に入れるアイコン(まとめる処理 tools/bundle が差し替える)
 //! - `icon/nocta-{16,32,64}.png` … 窓とタスクバーのアイコン(app/src/shared/app.rs が埋め込む)
-//! - `mac/browser.icns` … Mac の .app のアイコン(cef-rs の build_bundle が Info.plist に書く)
+//! - `mac/nocta.icns` … Mac の .app のアイコン(cef-rs の build_bundle が Info.plist に書く)
 
 use anyhow::Context;
 use resvg::{tiny_skia, usvg};
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// 元の絵の大きさ(viewBox は 0 0 64 64)
 const SOURCE_SIZE: f32 = 64.0;
 
-/// Windows の .ico に入れる大きさ。browser.exe にもとからある CEF のアイコンも8つなので、同じ数にする
+/// Windows の .ico に入れる大きさ。Nocta.exe(bootstrap.exe)にもとからある CEF のアイコンも8つなので、同じ数にする
 const ICO_SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
 
 /// 窓のアイコンに使う大きさ(小さいアイコンの 1倍・2倍、大きいアイコンの 2倍)
@@ -63,7 +63,7 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .map(|&(kind, size)| Ok((kind, render(&tree, size, MAC_BODY)?)))
         .collect::<anyhow::Result<Vec<_>>>()?;
-    write(&mac_dir.join("browser.icns"), &icns(&icns_images))?;
+    write(&mac_dir.join("nocta.icns"), &icns(&icns_images))?;
 
     Ok(())
 }

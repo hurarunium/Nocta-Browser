@@ -19,8 +19,8 @@ fn main() -> Result<(), &'static str> {
     Ok(())
 }
 
-// Windowsでサンドボックスを使うときは、bootstrap.exe から browser.dll を起動する
+// Windowsでサンドボックスを使うときは、bootstrap.exe(Nocta.exe)から nocta.dll を起動する
 #[cfg(all(feature = "sandbox", target_os = "windows"))]
 fn main() -> Result<(), &'static str> {
-    Err("サンドボックスありのWindowsでは、`cargo run -p bundle` でまとめた bundle/browser.exe から起動してください")
+    Err("サンドボックスありのWindowsでは、`cargo run -p bundle` でまとめた bundle/Nocta.exe から起動してください")
 }

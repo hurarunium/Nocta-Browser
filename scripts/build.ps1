@@ -1,4 +1,4 @@
-﻿# ブラウザを、画面のビルドから起動できる形(bundle/)まで、まとめて作る(Windows)
+﻿# Nocta を、画面のビルドから起動できる形(bundle/)まで、まとめて作る(Windows)
 # 使い方: .\scripts\build.ps1 [-Release] [-Run]
 param(
     [switch]$Release,
@@ -44,5 +44,5 @@ try {
 
 # 3. 起動する
 if ($Run) {
-    Start-Process -FilePath "$root\bundle\browser.exe" -WorkingDirectory "$root\bundle"
+    Start-Process -FilePath "$root\bundle\Nocta.exe" -WorkingDirectory "$root\bundle"
 }

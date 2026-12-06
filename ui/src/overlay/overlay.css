@@ -1,0 +1,53 @@
+/* 浮きの見た目。完成図のメニューを、四角だけ・不透明・影なしにしたもの(設計書「窓の組み立て」)。
+   浮きの四角は部品の大きさちょうどなので、部品の外に地は見えない。角は丸めない */
+
+html,
+body {
+  background: var(--strip);
+  user-select: none;
+}
+
+/* 部品の大きさを測るため、中身の幅に縮める */
+#root {
+  display: inline-block;
+}
+
+.popover {
+  border: 1px solid var(--line);
+  background: var(--strip);
+}
+
+/* ロゴのメニュー */
+.app-menu {
+  width: 220px;
+  padding: 6px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--text);
+  text-align: left;
+}
+
+.menu-item .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  outline: none;
+  background: var(--surface-2);
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--line);
+}

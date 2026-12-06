@@ -3,7 +3,7 @@
 //! 作りは cef-rs の作例 cefsimple の `src/mac/mod.rs` を下敷きにしている。
 //! 作例と違い、メニューは .xib を使わずにコードで作る(リソースを持たないため)。
 
-use super::state;
+use super::window;
 use cef::application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol};
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, extern_methods,
@@ -48,11 +48,11 @@ define_class!(
 
         /// 「終了」(⌘Q、Dockのメニュー、ログアウトなど)の入口。
         /// 既定の処理は exit() でプロセスを止めてしまい、Chromiumの後片付けが走らない。
-        /// そのため、ブラウザを閉じるよう頼むだけにする。2つとも閉じると、
+        /// そのため、窓を閉じるよう頼むだけにする。ブラウザがすべて閉じると、
         /// `client.rs` の on_before_close がメッセージループを抜け、main() に戻って終わる
         #[unsafe(method(terminate:))]
         unsafe fn terminate(&self, _sender: Option<&AnyObject>) {
-            state::close_all_browsers();
+            window::close();
         }
     }
 

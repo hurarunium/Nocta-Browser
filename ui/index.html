@@ -2,24 +2,20 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <title>browser</title>
-    <link rel="stylesheet" href="./src/style.css" />
+    <title>Nocta</title>
   </head>
   <body>
-    <!-- Phase 0の試作: 行き(ボタン → ページを開く)と、帰り(ページのタイトル)を確かめる -->
-    <section class="panel">
-      <h1>Phase 0</h1>
-      <button type="button" data-url="https://www.google.com/">Google</button>
-      <button type="button" data-url="https://example.com/">example.com</button>
-      <button type="button" data-url="https://www.wikipedia.org/">Wikipedia</button>
-      <dl>
-        <dt>タイトル</dt>
-        <dd id="title">-</dd>
-        <dt>URL</dt>
-        <dd id="url">-</dd>
-      </dl>
-      <p id="status" class="status"></p>
-    </section>
-    <script type="module" src="./src/main.ts"></script>
+    <!-- 殻: 窓いっぱいに広がり、上の帯と左の帯を描く。ページは #page-slot の四角に、裏側が重ねる(設計書「窓の組み立て」) -->
+    <div class="window">
+      <!-- 窓の上の帯(窓の幅いっぱい)。ボタンのない所をつかんで窓を動かす -->
+      <header id="toolbar" class="toolbar"></header>
+      <aside id="strip" class="strip"></aside>
+      <main class="page-area">
+        <div id="page-slot" class="page-slot"></div>
+        <!-- 設定など、Webのページでないもの。出している間は、裏側がページを隠す -->
+        <div id="internal" class="internal" hidden></div>
+      </main>
+    </div>
+    <script type="module" src="./src/shell/main.ts"></script>
   </body>
 </html>

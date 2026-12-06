@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ブラウザを、画面のビルドから起動できる形(bundle/browser.app)まで、まとめて作る(Mac)
+# Nocta を、画面のビルドから起動できる形(bundle/Nocta.app)まで、まとめて作る(Mac)
 # 使い方: ./scripts/build.sh [--run]
 set -euo pipefail
 
@@ -27,12 +27,12 @@ if [ ! -d node_modules ]; then
 fi
 npm run build
 
-# 2. 裏側(本体と補助)をビルドし、CEFの本体と一緒に bundle/browser.app へまとめる。
+# 2. 裏側(本体と補助)をビルドし、CEFの本体と一緒に bundle/Nocta.app へまとめる。
 #    cef-rs の build_bundle は、デバッグ版だけをまとめる
 cd "$root"
 cargo run -p bundle
 
 # 3. 起動する
 if [ "$run" = true ]; then
-    open "$root/bundle/browser.app"
+    open "$root/bundle/Nocta.app"
 fi

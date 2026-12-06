@@ -1,0 +1,72 @@
+/* 殻と浮きで共通の土台(色の変数・初期化・アイコン)。値は完成図(src/mockup/mockup.css)と同じ。
+   暗い配色は huraru.com の色(地: 深い青 #080C14、差し色: 緑)。
+   明るい配色は <html data-theme="light"> で変数を差し替える(どちらにするかは common/theme.ts) */
+:root {
+  color-scheme: dark;
+  --bg: #080c14;
+  --strip: #0a101b;
+  --surface: #101827;
+  --surface-2: #162033;
+  --line: #1c2638;
+  --text: #d8dee9;
+  --muted: #7d8899;
+  --faint: #4a5568;
+  --accent: #5ed3a5;
+  --accent-weak: rgba(94, 211, 165, 0.14);
+  --pill: rgba(10, 16, 27, 0.92);
+  --strip-width: 252px;
+  --titlebar-height: 40px;
+  --serif: "Shippori Mincho", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", serif;
+  font-family: system-ui, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  font-size: 13px;
+  background: var(--strip);
+  color: var(--text);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f5f8;
+  --strip: #e9edf2;
+  --surface: #ffffff;
+  --surface-2: #dde3ea;
+  --line: #d3dae3;
+  --text: #1c2430;
+  --muted: #5b6778;
+  --faint: #98a2b0;
+  --accent: #1d9a6c;
+  --accent-weak: rgba(29, 154, 108, 0.13);
+  --pill: rgba(28, 36, 48, 0.9);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}

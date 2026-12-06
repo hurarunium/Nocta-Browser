@@ -69,8 +69,8 @@ fn command_for(event: &KeyEvent) -> Option<Command> {
     }
 }
 
-/// 開発者ツールを開く・閉じる。どちらのブラウザでも、押されたほうのブラウザに開く
-/// (左の画面用のブラウザに開けるのは、画面の開発のため。普段使いの版で閉じるかは、あとで決める)
+/// 開発者ツールを開く・閉じる。どのブラウザでも、押されたほうのブラウザに開く
+/// (殻・浮きに開けるのは、画面の開発のため。普段使いの版で閉じるかは、あとで決める)
 fn toggle_dev_tools(browser: &Browser) {
     let Some(host) = browser.host() else { return };
     if host.has_dev_tools() != 0 {
@@ -88,7 +88,7 @@ fn toggle_dev_tools(browser: &Browser) {
     );
 }
 
-/// 拡大・縮小は、どちらのブラウザでキーを押しても、ページ用のブラウザに効かせる
+/// 拡大・縮小は、どのブラウザでキーを押しても、いまのタブのページ用のブラウザに効かせる
 fn zoom_page(kind: ZoomKind) {
     let Some(host) = state::page_browser().and_then(|page| page.host()) else {
         return;

@@ -8,9 +8,11 @@ pub mod app;
 pub mod client;
 pub mod inject;
 pub mod keyboard;
-pub mod proto;
+pub mod navigation;
 pub mod scheme;
 pub mod state;
+pub mod ui_thread;
+pub mod window;
 
 #[cfg(target_os = "macos")]
 pub mod mac;
@@ -54,7 +56,7 @@ fn profile_dir() -> Option<PathBuf> {
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let base = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"));
 
-    base.map(|base| base.join("browser"))
+    base.map(|base| base.join("Nocta"))
 }
 
 pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut u8) {

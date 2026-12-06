@@ -1,30 +1,31 @@
 [package]
-name = "browser"
+name = "nocta"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 
 # Windowsでサンドボックスを使うときは、CEFの bootstrap.exe がこのDLLを読み込んで起動する
 [lib]
+name = "nocta"
 crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [[bin]]
-name = "browser"
+name = "nocta"
 path = "src/main.rs"
 
 # Macの .app で使う補助のプロセス
 [[bin]]
-name = "browser_helper"
-path = "src/bin/browser_helper.rs"
+name = "nocta_helper"
+path = "src/bin/nocta_helper.rs"
 
 [features]
 default = ["sandbox"]
 sandbox = ["cef/sandbox"]
 
 [package.metadata.cef.bundle]
-helper_name = "browser_helper"
-# Macの .app に入れるもの。resources/mac/browser.icns があると、Info.plist にアイコンとして書かれる
+helper_name = "nocta_helper"
+# Macの .app に入れるもの。resources/mac/nocta.icns があると、Info.plist にアイコンとして書かれる
 resources_path = "resources"
 
 [dependencies]
