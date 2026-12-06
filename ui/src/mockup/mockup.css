@@ -612,6 +612,8 @@ body.dragging-tab {
 
 .split .pane.active {
   outline: 2px solid var(--accent);
+  /* ページの周りに余白が無いので、窓の端で切れないよう内側に描く */
+  outline-offset: -2px;
 }
 
 .pane-bar {
