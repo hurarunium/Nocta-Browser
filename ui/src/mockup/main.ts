@@ -33,7 +33,7 @@ import { arrowsOf, attachGestures } from "./gesture";
 import { icon } from "./icons";
 
 type Panel = "bookmarks" | "history" | "downloads";
-type Popover = "shield" | "update" | "workspaces" | "menu" | "zoom";
+type Popover = "shield" | "update" | "workspaces" | "menu" | "zoom" | "tabMenu";
 
 // 窓のボタン(最小化・最大化・閉じる)の置き方は、OSで変える。Windowsは上の帯の右端、Macは左端。
 // 完成図では、開いた環境から決め、URLの ?os=mac / ?os=windows で切り替えて試せる。
@@ -64,6 +64,8 @@ interface State {
   zoom: Map<string, number>;
   /** 開発者ツールを開いているか */
   devtools: boolean;
+  /** 右クリックのメニューを開いているタブと、開いた位置 */
+  tabMenu: { id: number; x: number; y: number } | null;
 }
 
 const state: State = {
@@ -82,6 +84,7 @@ const state: State = {
   loadingTabId: null,
   zoom: new Map(),
   devtools: false,
+  tabMenu: null,
 };
 
 const stripEl = document.getElementById("strip")!;
@@ -396,7 +399,6 @@ function renderStrip(): string {
       return `<div class="${classes.join(" ")}" data-action="activate-tab" data-id="${t.id}" title="${esc(p.title)}">
           <span class="tab-lead">${favicon(p)}<button type="button" class="tab-close" data-action="close-tab" data-id="${t.id}" title="閉じる">${icon("close")}</button></span>
           <span class="tab-title">${esc(p.title)}</span>
-          <button type="button" class="tab-btn" data-action="split-tab" data-id="${t.id}" title="いまのタブと並べる">${icon("split")}</button>
         </div>`;
     })
     .join("");
@@ -775,6 +777,35 @@ function renderAppMenu(): string {
   </div>`;
 }
 
+/** タブの右クリックのメニュー。並べて表示は、ここから「いまのタブ」と「右クリックしたタブ」を2列にする */
+function renderTabMenu(): string {
+  const menu = state.tabMenu;
+  const w = ws();
+  const tab = menu ? tabById(menu.id) : undefined;
+  if (!menu || !tab) return "";
+  const page = current(tab);
+  const item = (name: Parameters<typeof icon>[0], action: string, label: string, disabled = false) =>
+    `<button type="button" class="menu-item" data-action="${action}" data-id="${tab.id}" ${disabled ? "disabled" : ""}>${icon(name)}<span>${label}</span></button>`;
+
+  // 並べる: すでにこのタブが並んでいれば「やめる」、いまのタブ自身なら選べない
+  const split = w.split?.includes(tab.id)
+    ? item("split", "unsplit", "並べて表示をやめる")
+    : item("split", "split-tab", "いまのタブと並べて表示", tab.id === w.activeTabId);
+  const bookmarked = state.bookmarks.some((b) => b.url === page.url);
+  const width = 230;
+  const left = Math.min(menu.x, window.innerWidth - width - 8);
+  const top = Math.min(menu.y, window.innerHeight - 260);
+  return `<div class="popover app-menu tab-menu" style="top:${top}px;left:${left}px;width:${width}px">
+    ${split}
+    <div class="menu-sep"></div>
+    ${item("reload", "tab-reload", "再読み込み")}
+    ${item("tab", "tab-duplicate", "タブを複製")}
+    ${item("star", "tab-bookmark", bookmarked ? "ブックマークから外す" : "ブックマークに入れる", page.kind !== "web")}
+    <div class="menu-sep"></div>
+    ${item("close", "close-tab", "タブを閉じる")}
+  </div>`;
+}
+
 function renderZoomPopover(): string {
   const tab = activeTab();
   if (!tab) return "";
@@ -873,6 +904,7 @@ function renderOverlay(): string {
   if (state.popover === "shield") parts.push(renderShieldPopover());
   if (state.popover === "menu") parts.push(renderAppMenu());
   if (state.popover === "zoom") parts.push(renderZoomPopover());
+  if (state.popover === "tabMenu") parts.push(renderTabMenu());
   if (state.popover === "update") parts.push(renderUpdatePopover());
   if (state.passwordPrompt) parts.push(renderPasswordPrompt(state.passwordPrompt));
   return parts.join("");
@@ -943,6 +975,7 @@ document.addEventListener("click", (e) => {
   const id = Number(target.dataset.id);
   const tab = activeTab();
   if (target.closest(".app-menu") && !target.closest(".menu-zoom")) state.popover = null;
+  if ((target as HTMLButtonElement).disabled) return;
 
   switch (action) {
     case "toggle-menu":
@@ -993,6 +1026,27 @@ document.addEventListener("click", (e) => {
     case "unsplit":
       ws().split = null;
       break;
+    case "tab-reload": {
+      const t = tabById(id);
+      if (t) showLoading(t);
+      break;
+    }
+    case "tab-duplicate": {
+      const w = ws();
+      const t = tabById(id);
+      if (!t) break;
+      const copy: Tab = { id: newTabId(), history: t.history.map((p) => ({ ...p })), index: t.index };
+      w.tabs.splice(w.tabs.indexOf(t) + 1, 0, copy);
+      activate(copy.id);
+      if (w.split && !w.split.includes(copy.id)) w.split = null;
+      break;
+    }
+    case "tab-bookmark": {
+      const t = tabById(id);
+      if (t) toggleBookmark(current(t));
+      break;
+    }
+
     case "focus-pane":
       if (ws().activeTabId === id) return;
       activate(id);
@@ -1094,6 +1148,25 @@ document.addEventListener("click", (e) => {
     default:
       return;
   }
+  e.preventDefault();
+  render();
+});
+
+// タブの右クリック: メニューを開く(ブラウザのいつものメニューは出さない)
+stripEl.addEventListener("contextmenu", (e) => {
+  const tab = (e.target as HTMLElement).closest<HTMLElement>(".tab");
+  if (!tab) return;
+  e.preventDefault();
+  state.tabMenu = { id: Number(tab.dataset.id), x: e.clientX, y: e.clientY };
+  state.popover = "tabMenu";
+  state.panel = null;
+  render();
+});
+
+// メニューを開いている間の Esc で閉じる
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || (state.popover !== "tabMenu" && state.popover !== "menu")) return;
+  state.popover = null;
   e.preventDefault();
   render();
 });

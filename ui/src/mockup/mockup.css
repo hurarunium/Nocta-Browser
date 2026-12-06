@@ -282,8 +282,7 @@ body.resizing-strip {
 
 .nav-btn,
 .pane-btn,
-.addr-btn,
-.tab-btn {
+.addr-btn {
   display: grid;
   place-items: center;
   border-radius: 6px;
@@ -297,8 +296,7 @@ body.resizing-strip {
 
 .nav-btn:hover:not(:disabled),
 .pane-btn:hover,
-.addr-btn:hover,
-.tab-btn:hover {
+.addr-btn:hover {
   background: var(--surface-2);
   color: var(--text);
 }
@@ -408,7 +406,7 @@ body.resizing-strip {
   align-items: center;
   gap: 8px;
   height: 32px;
-  padding: 0 4px 0 8px;
+  padding: 0 8px;
   border-radius: 7px;
   cursor: default;
 }
@@ -432,21 +430,6 @@ body.resizing-strip {
 
 .tab.active .tab-title {
   color: var(--text);
-}
-
-.tab-btn {
-  width: 22px;
-  height: 22px;
-  visibility: hidden;
-}
-
-.tab-btn .icon {
-  width: 13px;
-  height: 13px;
-}
-
-.tab:hover .tab-btn {
-  visibility: visible;
 }
 
 /* 閉じるボタンは、ファビコンの位置に重ねる。カーソルを合わせたタブだけ、ファビコンが×に変わる */
@@ -1565,6 +1548,16 @@ button.list-item:hover {
 
 .menu-item:hover {
   background: var(--surface-2);
+}
+
+.menu-item:disabled {
+  color: var(--faint);
+  background: none;
+  cursor: default;
+}
+
+.menu-item:disabled .icon {
+  color: var(--faint);
 }
 
 .menu-item kbd {
