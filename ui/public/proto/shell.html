@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<title>Nocta 試作(殻)</title>
+<!-- Phase 1 の試作の殻。窓いっぱいに広がり、上の帯と左の帯を描く。ページは #page の場所に、裏側が重ねる -->
+<style>
+  :root { --strip: 220px; --bar: 40px; --bg: #0b1220; --fg: #e6ecf4; --accent: #5ed3a5; --line: #1e2a3d; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px system-ui, sans-serif; overflow: hidden; user-select: none; }
+  .bar { position: fixed; left: 0; right: 0; top: 0; height: var(--bar); display: flex; align-items: center; gap: 6px; padding: 0 8px; -webkit-app-region: drag; }
+  .bar button, .bar input, .strip { -webkit-app-region: no-drag; }
+  .bar input { flex: 1; max-width: 640px; height: 28px; border-radius: 6px; border: 1px solid var(--line); background: #121c2e; color: var(--fg); padding: 0 10px; }
+  .spacer { flex: 1; }
+  button { height: 28px; border: 0; border-radius: 6px; background: #17233a; color: var(--fg); padding: 0 10px; cursor: pointer; }
+  button:hover { background: #22324f; }
+  .win button { width: 40px; padding: 0; background: transparent; }
+  .win button.close:hover { background: #c42b1c; }
+  .logo { width: 22px; height: 22px; border-radius: 5px; background: var(--bg); border: 1px solid var(--accent); }
+  .strip { position: fixed; left: 0; top: var(--bar); bottom: 0; width: var(--strip); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .strip h2 { font-size: 11px; margin: 8px 0 0; color: #8ea0b8; font-weight: 600; }
+  .row { display: flex; gap: 4px; flex-wrap: wrap; }
+  .title { font-size: 12px; color: var(--accent); word-break: break-all; min-height: 16px; }
+  #log { flex: 1; overflow: auto; font: 11px ui-monospace, monospace; white-space: pre-wrap; background: #08101c; border-radius: 6px; padding: 6px; user-select: text; }
+  #page { position: fixed; left: var(--strip); top: var(--bar); right: 0; bottom: 0; border-radius: 6px; background: #1a2740; display: grid; place-items: center; color: #8ea0b8; }
+  /* 帯の縁の、つかめない細い場所(端での大きさ変え用) */
+  .bar-drag-test { width: 60px; height: 28px; border: 1px dashed #345; border-radius: 6px; display: grid; place-items: center; color: #6b7d96; font-size: 11px; }
+</style>
+</head>
+<body>
+  <header class="bar">
+    <div class="logo" title="ロゴ"></div>
+    <button id="menu">メニュー ▾</button>
+    <button data-page="back">←</button>
+    <button data-page="forward">→</button>
+    <button data-page="reload">⟳</button>
+    <input id="url" value="https://www.google.com/" spellcheck="false" />
+    <div class="bar-drag-test">ここは掴める</div>
+    <div class="spacer"></div>
+    <div class="win">
+      <button data-win="min" title="しまう">—</button>
+      <button data-win="max" title="広げる">▢</button>
+      <button data-win="close" class="close" title="閉じる">✕</button>
+    </div>
+  </header>
+  <aside class="strip">
+    <h2>帯の幅(ページの四角が追うか)</h2>
+    <input id="width" type="range" min="120" max="480" value="220" />
+    <h2>ジェスチャー(試作4)</h2>
+    <div class="row">
+      <button data-page="gesture-test">右で左へ引く</button>
+      <button data-page="rclick-test">右クリック</button>
+    </div>
+    <h2>眠らせ方(試作5)</h2>
+    <div class="row">
+      <button data-page="timer">タイマーのページ</button>
+    </div>
+    <div class="row">
+      <button data-page="hide">隠す</button>
+      <button data-page="show">見せる</button>
+    </div>
+    <div class="row">
+      <button data-page="sleep">眠らせる</button>
+      <button data-page="wake">起こす</button>
+    </div>
+    <div class="row">
+      <button data-page="recreate">閉じて作り直す</button>
+    </div>
+    <h2>ページのタイトル</h2>
+    <div id="title" class="title"></div>
+    <h2>記録</h2>
+    <div id="log"></div>
+  </aside>
+  <main id="page">ページの場所(ここにページが重なる)</main>
+<script>
+  const ipc = (cmd, params = {}) => fetch(`app://ui/ipc/proto/${cmd}?` + new URLSearchParams(params));
+  const page = document.getElementById("page");
+
+  // ページの四角を測って、裏側へ送る
+  function sendLayout() {
+    const r = page.getBoundingClientRect();
+    ipc("layout", { x: r.left, y: r.top, w: r.width, h: r.height, ww: innerWidth, wh: innerHeight });
+  }
+  new ResizeObserver(sendLayout).observe(page);
+  addEventListener("resize", sendLayout);
+
+  document.getElementById("width").addEventListener("input", (e) => {
+    document.documentElement.style.setProperty("--strip", e.target.value + "px");
+  });
+
+  document.querySelectorAll("[data-win]").forEach((b) => b.addEventListener("click", () => ipc("win", { op: b.dataset.win })));
+  document.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => ipc("page", { op: b.dataset.page })));
+  document.getElementById("url").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") ipc("page", { op: "navigate", url: e.target.value });
+  });
+  document.getElementById("menu").addEventListener("click", (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    ipc("popover", { x: r.left, y: r.bottom + 4 });
+  });
+
+  // 裏側からの知らせ(帰り)
+  const logEl = document.getElementById("log");
+  window.__protoLog = (line) => {
+    logEl.textContent += line + "\n";
+    logEl.scrollTop = logEl.scrollHeight;
+  };
+  window.__protoTitle = (title) => { document.getElementById("title").textContent = title; };
+</script>
+</body>
+</html>

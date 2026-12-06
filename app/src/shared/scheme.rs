@@ -51,7 +51,7 @@ fn mime_of(path: &str) -> &'static str {
 }
 
 /// URLのクエリから、値を取り出す(%xx を戻す)
-fn query_value(query: &str, key: &str) -> Option<String> {
+pub(super) fn query_value(query: &str, key: &str) -> Option<String> {
     query.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
         (k == key).then(|| percent_decode(v))
@@ -114,6 +114,13 @@ fn route(url: &str) -> Reply {
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let path = path.split('#').next().unwrap_or("");
 
+    // Phase 1 の試作の依頼(proto.rs)
+    if let Some(command) = path.strip_prefix("ipc/proto/") {
+        return match super::proto::handle_ipc(command, query) {
+            Ok(()) => Reply::json("{}".to_string()),
+            Err(message) => Reply::error(400, message),
+        };
+    }
     if let Some(command) = path.strip_prefix("ipc/") {
         return handle_ipc(command, query);
     }

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<title>Nocta 試作(浮き)</title>
+<!-- Phase 1 の試作の浮き。メニューの四角の大きさだけ重ねる(窓ありのブラウザは透明にできないため)。外を押すと、窓の焦点が外れて閉じる -->
+<style>
+  html, body { margin: 0; background: #17233a; font: 13px system-ui, sans-serif; overflow: hidden; user-select: none; }
+  #back { position: fixed; inset: 0; }
+  #menu { display: inline-block; min-width: 220px; padding: 6px; color: #e6ecf4; border: 1px solid #2a3a56; }
+  #menu button { display: block; width: 100%; text-align: left; height: 30px; border: 0; border-radius: 5px; background: transparent; color: inherit; padding: 0 10px; cursor: pointer; font: inherit; }
+  #menu button:hover { background: #2a3b5c; }
+  #menu hr { border: 0; border-top: 1px solid #2a3a56; margin: 4px 0; }
+</style>
+</head>
+<body>
+  <div id="menu">
+    <button data-op="back">戻る</button>
+    <button data-op="forward">進む</button>
+    <button data-op="reload">再読み込み</button>
+    <hr />
+    <button data-op="timer">タイマーのページ</button>
+    <button data-close>閉じる(Esc)</button>
+  </div>
+<script>
+  const ipc = (cmd, params = {}) => fetch(`app://ui/ipc/proto/${cmd}?` + new URLSearchParams(params));
+  const menu = document.getElementById("menu");
+  let open = false;
+  function hide() {
+    if (!open) return;
+    open = false;
+    ipc("popover-hide");
+  }
+  // 開いたら、メニューの大きさを測って送る
+  window.__protoShowMenu = () => {
+    open = true;
+    const r = menu.getBoundingClientRect();
+    ipc("popover-size", { w: Math.ceil(r.width), h: Math.ceil(r.height) });
+  };
+  // 外(殻やページ)を押すと、このブラウザから焦点が外れる
+  addEventListener("blur", hide);
+  addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+  document.querySelectorAll("[data-op]").forEach((b) =>
+    b.addEventListener("click", () => { ipc("page", { op: b.dataset.op }); hide(); }));
+  document.querySelector("[data-close]").addEventListener("click", hide);
+</script>
+</body>
+</html>

@@ -1,6 +1,8 @@
 //! アプリの起動と、窓(左の帯 + 右のページ)の組み立て
 
 use super::client::BrowserClient;
+use super::inject::InjectHandler;
+use super::proto;
 use super::scheme::{self, UiSchemeHandlerFactory};
 use super::state::Role;
 use cef::*;
@@ -25,6 +27,20 @@ fn icon_image(pngs: &[(f32, &[u8])]) -> Option<Image> {
     Some(image)
 }
 
+/// 窓のアイコンを付ける。
+/// タイトルバーの小さいアイコンと、タスクバー・Alt+Tab の大きいアイコン。
+/// Mac は .app のアイコン(余白つき)を Dock に使うので、大きいほうは渡さない
+pub(super) fn set_window_icons(window: &Window) {
+    if let Some(mut icon) = icon_image(&[(1.0, ICON_16), (2.0, ICON_32)]) {
+        window.set_window_icon(Some(&mut icon));
+    }
+    if !cfg!(target_os = "macos")
+        && let Some(mut icon) = icon_image(&[(1.0, ICON_32), (2.0, ICON_64)])
+    {
+        window.set_window_app_icon(Some(&mut icon));
+    }
+}
+
 wrap_app! {
     pub struct BrowserApp;
 
@@ -44,6 +60,11 @@ wrap_app! {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(AppBrowserProcessHandler::new())
         }
+
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            // ページのプロセスで、ページに小さなスクリプトを差し込む(inject.rs)
+            Some(InjectHandler::new())
+        }
     }
 }
 
@@ -53,7 +74,12 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             debug_assert_ne!(currently_on(ThreadId::UI), 0);
-            create_main_window();
+            // --nocta-proto を付けたときは、Phase 1 の試作の窓を作る
+            if proto::enabled() {
+                proto::create_window();
+            } else {
+                create_main_window();
+            }
         }
     }
 }
@@ -148,16 +174,7 @@ wrap_window_delegate! {
             }
 
             window.set_title(Some(&CefString::from("browser (Phase 0)")));
-            // タイトルバーの小さいアイコンと、タスクバー・Alt+Tab の大きいアイコン。
-            // Mac は .app のアイコン(余白つき)を Dock に使うので、大きいほうは渡さない
-            if let Some(mut icon) = icon_image(&[(1.0, ICON_16), (2.0, ICON_32)]) {
-                window.set_window_icon(Some(&mut icon));
-            }
-            if !cfg!(target_os = "macos")
-                && let Some(mut icon) = icon_image(&[(1.0, ICON_32), (2.0, ICON_64)])
-            {
-                window.set_window_app_icon(Some(&mut icon));
-            }
+            set_window_icons(window);
             window.show();
         }
 
