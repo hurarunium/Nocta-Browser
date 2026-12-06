@@ -11,3 +11,7 @@ anyhow = { workspace = true }
 # Macの Info.plist に書く版(cef-rs の BundleInfo が semver の型を使う)
 [target.'cfg(target_os = "macos")'.dependencies]
 semver = "1"
+
+# Windowsで、browser.exe(CEF の bootstrap.exe を写したもの)のアイコンを差し替える
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }

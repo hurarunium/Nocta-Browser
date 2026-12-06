@@ -11,6 +11,20 @@ const UI_WIDTH: i32 = 240;
 /// 最初にページで開くURL
 const START_URL: &str = "https://www.google.com/";
 
+// 窓とタスクバーのアイコン。絵は tools/icon で、ui/src/assets/nocta.svg から作る(cargo run -p icon)
+const ICON_16: &[u8] = include_bytes!("../../resources/icon/nocta-16.png");
+const ICON_32: &[u8] = include_bytes!("../../resources/icon/nocta-32.png");
+const ICON_64: &[u8] = include_bytes!("../../resources/icon/nocta-64.png");
+
+/// PNG を、画面の倍率ごとに1枚ずつ持つ画像にする(倍率, PNG)
+fn icon_image(pngs: &[(f32, &[u8])]) -> Option<Image> {
+    let image = image_create()?;
+    for &(scale, png) in pngs {
+        image.add_png(scale, Some(png));
+    }
+    Some(image)
+}
+
 wrap_app! {
     pub struct BrowserApp;
 
@@ -134,6 +148,16 @@ wrap_window_delegate! {
             }
 
             window.set_title(Some(&CefString::from("browser (Phase 0)")));
+            // タイトルバーの小さいアイコンと、タスクバー・Alt+Tab の大きいアイコン。
+            // Mac は .app のアイコン(余白つき)を Dock に使うので、大きいほうは渡さない
+            if let Some(mut icon) = icon_image(&[(1.0, ICON_16), (2.0, ICON_32)]) {
+                window.set_window_icon(Some(&mut icon));
+            }
+            if !cfg!(target_os = "macos")
+                && let Some(mut icon) = icon_image(&[(1.0, ICON_32), (2.0, ICON_64)])
+            {
+                window.set_window_app_icon(Some(&mut icon));
+            }
             window.show();
         }
 
