@@ -120,6 +120,12 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
         development_region: "English".to_string(),
         version: semver::Version::new(0, 1, 0),
     };
+    // 前回の .app を消してから作る。cef-rs は前回の実行ファイルの上へ書き込むが、
+    // Macは同じファイルの前の署名を覚えていて、書き換えた実行ファイルを起動直後に止める(SIGKILL、終了コード137)
+    let previous = output.join(format!("{APP_NAME}.app"));
+    if previous.exists() {
+        std::fs::remove_dir_all(&previous)?;
+    }
     // 中の実行ファイルは nocta のまま(補助のプロセス「nocta Helper」を、この名前から探すため)。
     // 外から見える .app の名前だけを Nocta.app にする
     let built = build_bundle(output, PACKAGE, info)?;
