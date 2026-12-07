@@ -82,11 +82,15 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         cache_path: CefString::from(profile.to_string_lossy().as_ref()),
         ..Default::default()
     };
-    assert_eq!(
-        initialize(Some(main_args), Some(&settings), Some(&mut app), sandbox_info),
-        1,
-        "CEFを初期化できませんでした"
-    );
+    if initialize(Some(main_args), Some(&settings), Some(&mut app), sandbox_info) != 1 {
+        // すでに動いている本体に知らせたとき(2回目の起動)は、初期化は失敗の扱いで戻る。
+        // そのときは、本体が窓を前に出すので、何もせず静かに終わる
+        let notified = sys::cef_resultcode_t::CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED as i32;
+        if get_exit_code() as i32 == notified {
+            return;
+        }
+        panic!("CEFを初期化できませんでした(終了コード {})", get_exit_code());
+    }
 
     // Macでは、アプリのデリゲートとメニュー(⌘Q・⌘C など)を付ける
     #[cfg(target_os = "macos")]
