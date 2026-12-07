@@ -80,7 +80,7 @@ fn arrows_of(dirs: &str) -> String {
         .collect()
 }
 
-/// ジェスチャーを動かし、殻の上の帯の吹き出しに、何をしたかを出す(線は描かない。設計書「ジェスチャー」)。
+/// ジェスチャーを動かし、上の帯の吹き出しに、何をしたかを出す(線は描かない。設計書「ジェスチャー」)。
 /// 割り当てを設定で変えられるようにするのは Phase 5。いまは既定のうち、1つのタブでできるものだけ
 fn run_gesture(dirs: &str) {
     let label = match dirs {
@@ -172,8 +172,8 @@ wrap_drag_handler! {
             _frame: Option<&mut Frame>,
             regions: Option<&[DraggableRegion]>,
         ) {
-            // 殻の `-webkit-app-region: drag` の場所を、窓をつかめる場所にする
-            if self.role == Role::Shell {
+            // 上の帯の `-webkit-app-region: drag` の場所を、窓をつかめる場所にする
+            if self.role == Role::Top {
                 window::set_draggable_regions(regions);
             }
         }
@@ -193,7 +193,7 @@ wrap_context_menu_handler! {
             params: Option<&mut ContextMenuParams>,
             model: Option<&mut MenuModel>,
         ) {
-            // 殻と浮きでは、入力欄(コピー・貼り付け)のほかは、右クリックのメニューを出さない。
+            // 画面用のブラウザでは、入力欄(コピー・貼り付け)のほかは、右クリックのメニューを出さない。
             // ページのメニューを絞るのは Phase 5
             if self.role == Role::Page {
                 return;
@@ -227,9 +227,10 @@ wrap_life_span_handler! {
             if state::remove_browser(browser) == 0 {
                 // すべて閉じたら、アプリを終える
                 quit_message_loop();
-            } else if state::is_closing() && self.role != Role::Shell {
-                // 重ねたブラウザは、閉じても窓へ知らせない。閉じ終わったら、窓をもう一度閉じる
-                ui_thread::post(window::close_again);
+            } else if state::is_closing() {
+                // 閉じる途中なら、窓をもう一度閉じる。残りのブラウザに閉じるよう頼み直し、
+                // すべて閉じたら窓が閉じる
+                ui_thread::post(window::close);
             }
         }
     }

@@ -8,10 +8,12 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {
-      // 殻(index.html)と浮き(overlay.html)。完成図(mockup.html)は本物のビルドに入れない
+      // 上の帯・左の帯・画面・メニュー(それぞれ別の画面用のブラウザ)。完成図(mockup.html)は本物のビルドに入れない
       input: {
-        index: fileURLToPath(new URL("./index.html", import.meta.url)),
-        overlay: fileURLToPath(new URL("./overlay.html", import.meta.url)),
+        top: fileURLToPath(new URL("./top.html", import.meta.url)),
+        side: fileURLToPath(new URL("./side.html", import.meta.url)),
+        screen: fileURLToPath(new URL("./screen.html", import.meta.url)),
+        menu: fileURLToPath(new URL("./menu.html", import.meta.url)),
       },
     },
   },

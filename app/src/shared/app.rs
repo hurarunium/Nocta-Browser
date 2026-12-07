@@ -19,7 +19,8 @@ wrap_app! {
             // リリース版の鍵の扱いは、Phase 8(パスワード)の前に決める
             #[cfg(all(target_os = "macos", debug_assertions))]
             if let Some(command_line) = command_line {
-                command_line.append_switch(Some(&CefString::from("use-mock-keychain")));            }
+                command_line.append_switch(Some(&CefString::from("use-mock-keychain")));
+            }
             #[cfg(not(all(target_os = "macos", debug_assertions)))]
             let _ = command_line;
         }

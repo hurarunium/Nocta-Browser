@@ -73,7 +73,7 @@ pub fn navigate(input: &str) {
         return;
     };
     state::update_tab(tab.id, |tab| tab.view = TabView::Web);
-    window::refresh_page_visibility();
+    window::refresh_tab_view();
     if let Some(frame) = page.main_frame() {
         frame.load_url(Some(&CefString::from(url.as_str())));
     }
@@ -115,5 +115,7 @@ pub fn reload() {
 pub fn set_view(view: TabView) {
     let Some(tab) = state::active_tab() else { return };
     state::update_tab(tab.id, |tab| tab.view = view);
-    window::refresh_page_visibility();
+    window::refresh_tab_view();
+    // 出したもの(ページか設定)に、キーの入力を移す
+    window::focus_content();
 }

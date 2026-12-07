@@ -1,4 +1,4 @@
-/* 殻と浮きで共通の土台(色の変数・初期化・アイコン)。値は完成図(src/mockup/mockup.css)と同じ。
+/* 画面用のブラウザ(上の帯・左の帯・画面・メニュー)で共通の土台(色の変数・初期化・アイコン)。値は完成図(src/mockup/mockup.css)と同じ。
    暗い配色は huraru.com の色(地: 深い青 #080C14、差し色: 緑)。
    明るい配色は <html data-theme="light"> で変数を差し替える(どちらにするかは common/theme.ts) */
 :root {

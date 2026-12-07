@@ -7,7 +7,7 @@
 | 場所 | 中身 |
 |---|---|
 | `app/` | 裏側(Rust)。窓・ブラウザの管理、状態の正本、画面とのやり取り |
-| `ui/` | 画面。Vite + TypeScript。殻(`index.html`: 上の帯・左の帯・設定)と浮き(`overlay.html`: メニューなど)。ビルドした `ui/dist` を裏側に埋め込む。`mockup.html` はクリックできる完成図(本物のビルドには入らない) |
+| `ui/` | 画面。Vite + TypeScript。上の帯(`top.html`)・左の帯(`side.html`)・画面(`screen.html`: 設定など)・メニュー(`menu.html`: 別の小さな窓)。それぞれ別の画面用のブラウザで、窓の中に重ねずに並べる。ビルドした `ui/dist` を裏側に埋め込む。`mockup.html` はクリックできる完成図(本物のビルドには入らない) |
 | `tools/bundle/` | CEFの本体と一緒に、起動できる形(`bundle/`)へまとめる道具 |
 | `tools/icon/` | アイコンの絵から、WindowsとMacのアイコンを作る道具 |
 | `scripts/` | ビルドの手順 |

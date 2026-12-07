@@ -1,0 +1,107 @@
+/* 左の帯の見た目。完成図(src/mockup/mockup.css)の左の帯を移したもの */
+
+html,
+body {
+  background: var(--strip);
+}
+
+.strip {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 10px 8px 8px;
+  user-select: none;
+}
+
+/* 縦のタブ */
+.tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 7px;
+  cursor: default;
+}
+
+.tab:hover {
+  background: var(--surface);
+}
+
+.tab.active {
+  background: var(--surface-2);
+}
+
+.tab-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+.tab.active .tab-title {
+  color: var(--text);
+}
+
+.tab-lead {
+  display: grid;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.tab.loading .fav {
+  animation: pulse 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+  to {
+    opacity: 0.35;
+  }
+}
+
+.fav {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 4px;
+  background: hsl(var(--hue) 45% 42%);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.fav-icon {
+  background: none;
+  color: var(--accent);
+}
+
+/* 右端のつまみ。ドラッグで帯の幅を変える(帯の外へ出ても動きを受けられるよう、ポインタを捕まえる) */
+.resize {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.resize:hover,
+.resize.dragging {
+  background: var(--accent);
+  opacity: 0.4;
+}

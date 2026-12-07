@@ -1,5 +1,5 @@
 // 画面から裏側への依頼(行き)。app://ui/ipc/<命令>?<値> への fetch で送る。
-// この入口は、殻と浮きの通信の文脈にだけあり、ページからは届かない。
+// この入口は、画面用のブラウザの通信の文脈にだけあり、ページからは届かない。
 
 import type { AppState } from "./types";
 
@@ -20,4 +20,9 @@ export function onState(handler: (state: AppState) => void): void {
     .then((res) => res.json())
     .then((state: AppState) => handler(state))
     .catch((e) => console.error(e));
+}
+
+/** 送った依頼の失敗を、記録だけする(画面は止めない) */
+export function report(promise: Promise<unknown>): void {
+  promise.catch((e) => console.error(e));
 }

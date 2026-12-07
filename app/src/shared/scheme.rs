@@ -1,7 +1,7 @@
-//! app://ui/ の中身を返す仕組み。画面用のブラウザ(殻・浮き)の通信の文脈(RequestContext)にだけ登録する。
+//! app://ui/ の中身を返す仕組み。画面用のブラウザ(上の帯・左の帯・画面・メニュー)の通信の文脈(RequestContext)にだけ登録する。
 //! ページ用のブラウザの文脈には登録しないので、普通のWebページからは app:// に届かない(設計書「画面と裏側のやり取り」)。
 //!
-//! - app://ui/index.html などは、ui/dist の中身(ビルドのときに埋め込む)を返す
+//! - app://ui/top.html などは、ui/dist の中身(ビルドのときに埋め込む)を返す
 //! - app://ui/ipc/... は、画面から裏側への依頼(行き)として扱う
 
 use super::navigation;
@@ -89,21 +89,18 @@ fn number(query: &str, key: &str) -> Option<i32> {
     query_value(query, key)?.parse::<f64>().ok().map(|v| v.round() as i32)
 }
 
-/// 画面(殻・浮き)から裏側への依頼を処理する(行き)。IOのスレッドで呼ばれるので、
+/// 画面から裏側への依頼を処理する(行き)。IOのスレッドで呼ばれるので、
 /// 窓・ビュー・ブラウザを触る処理は、UIのスレッドへ回す
 fn handle_ipc(command: &str, query: &str) -> Reply {
     match command {
         // 状態を取り直す(画面を読み込んだ直後)
         "state" => return Reply::json(state::state_json()),
-        // 殻が測った、ページの四角
-        "layout" => {
-            let (Some(x), Some(y), Some(width), Some(height)) =
-                (number(query, "x"), number(query, "y"), number(query, "w"), number(query, "h"))
-            else {
-                return Reply::error(400, "x・y・w・h がありません");
+        // 左の帯の幅(右端のつまみのドラッグ)
+        "side" => {
+            let Some(width) = number(query, "w") else {
+                return Reply::error(400, "w がありません");
             };
-            let rect = Rect { x, y, width: width.max(0), height: height.max(0) };
-            ui_thread::post(move || window::set_page_rect(rect));
+            ui_thread::post(move || window::set_side_width(width));
         }
         // URL欄の入力(URLか、検索の言葉)
         "navigate" => {
@@ -138,7 +135,7 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
                 _ => return Reply::error(400, "知らない設定です"),
             }
         }
-        // 浮きに部品を開く(x・y は、殻の中の座標)
+        // メニューの窓に部品を開く(x・y は、窓の中の座標。上の帯は窓の左上にあるので、上の帯の座標と同じ)
         "popover/open" => {
             let Some(kind) = query_value(query, "kind").as_deref().and_then(PopoverKind::parse) else {
                 return Reply::error(400, "kind が違います");
@@ -146,7 +143,7 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
             let (x, y) = (number(query, "x").unwrap_or(0), number(query, "y").unwrap_or(0));
             ui_thread::post(move || window::open_popover(kind, x, y));
         }
-        // 浮きの画面が測った、部品の大きさ
+        // メニューの画面が測った、部品の大きさ
         "popover/size" => {
             let (Some(width), Some(height)) = (number(query, "w"), number(query, "h")) else {
                 return Reply::error(400, "w・h がありません");
@@ -179,7 +176,7 @@ fn route(url: &str) -> Reply {
         return handle_ipc(command, query);
     }
 
-    let path = if path.is_empty() { "index.html" } else { path };
+    let path = if path.is_empty() { "top.html" } else { path };
     match UiAssets::get(path) {
         Some(file) => Reply::ok(mime_of(path), file.data.into_owned()),
         None => Reply::error(404, "見つかりません"),

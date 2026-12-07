@@ -1,5 +1,5 @@
 //! アプリの状態の正本(設計書「画面と裏側のやり取り」)。
-//! 画面(殻・浮き)は表示と依頼だけを持ち、裏側が状態を変えるたびに、まとめて1つのJSONで送る(帰り)。
+//! 画面(上の帯・左の帯・画面・メニュー)は表示と依頼だけを持ち、裏側が状態を変えるたびに、まとめて1つのJSONで送る(帰り)。
 //! Phase 2 ではタブは1つ。タブ・ワークスペースを増やすのは Phase 3。
 
 use super::ui_thread;
@@ -10,12 +10,23 @@ use std::sync::Mutex;
 /// ブラウザの役割
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// 窓いっぱいの画面(app://ui/index.html)。上の帯・左の帯・設定を描く。裏側への入口を持つ
-    Shell,
-    /// 開いた部品(メニューなど)の四角だけに重ねる画面(app://ui/overlay.html)。裏側への入口を持つ
-    Overlay,
+    /// 上の帯(app://ui/top.html)。窓の幅いっぱい。裏側への入口を持つ
+    Top,
+    /// 左の帯(app://ui/side.html)。裏側への入口を持つ
+    Side,
+    /// ページの場所に、ページの代わりに出す画面(app://ui/screen.html)。設定など。裏側への入口を持つ
+    Screen,
+    /// メニューなどの浮かぶ部品を出す、別の小さな窓の中の画面(app://ui/menu.html)。裏側への入口を持つ
+    Menu,
     /// ページ。タブごとに1つ。裏側への入口を持たない
     Page,
+}
+
+impl Role {
+    /// 裏側への入口(app://)を持つ、画面用のブラウザか
+    pub fn is_ui(self) -> bool {
+        self != Self::Page
+    }
 }
 
 /// タブの中に、何を出しているか
@@ -23,14 +34,14 @@ pub enum Role {
 pub enum TabView {
     /// Webのページ(ページ用のブラウザを見せる)
     Web,
-    /// 設定(殻の中に描き、ページ用のブラウザは隠す)
+    /// 設定(画面のブラウザに描き、ページ用のブラウザは隠す)
     Settings,
 }
 
 /// 配色
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Theme {
-    /// OSの明るさの設定に合わせる(殻・浮きの prefers-color-scheme で決める)
+    /// OSの明るさの設定に合わせる(各画面の prefers-color-scheme で決める)
     System,
     Dark,
     Light,
@@ -55,7 +66,7 @@ impl Theme {
     }
 }
 
-/// 浮きに出す部品
+/// メニューの窓に出す部品
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopoverKind {
     /// ロゴのメニュー
@@ -77,7 +88,7 @@ impl PopoverKind {
     }
 }
 
-/// 開いている部品と、開く位置(窓の中の座標。殻のCSSのpx)
+/// 開いている部品と、開く位置(窓の中の座標。CSSのpx)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Popover {
     pub kind: PopoverKind,
@@ -129,8 +140,8 @@ impl Tab {
 pub const FIRST_TAB: u32 = 1;
 
 struct State {
-    shell: Option<Browser>,
-    overlay: Option<Browser>,
+    /// 画面用のブラウザ(役割と組)
+    ui: Vec<(Role, Browser)>,
     /// ページ用のブラウザ(タブの番号と組)
     pages: Vec<(u32, Browser)>,
     tabs: Vec<Tab>,
@@ -138,9 +149,16 @@ struct State {
     theme: Theme,
     popover: Option<Popover>,
     maximized: bool,
-    /// 窓を閉じる途中か(重ねたブラウザが閉じ終わったら、もう一度窓を閉じる)
+    /// 左の帯の幅(CSSのpx)
+    side_width: i32,
+    /// 窓を閉じる途中か(ブラウザが1つ閉じるたびに、もう一度窓を閉じる)
     closing: bool,
 }
+
+/// 左の帯の幅の、はじめの値と、変えられる範囲(完成図の --strip-width と同じ)
+pub const SIDE_WIDTH: i32 = 252;
+pub const SIDE_WIDTH_MIN: i32 = 160;
+pub const SIDE_WIDTH_MAX: i32 = 480;
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -148,14 +166,14 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
     let mut guard = STATE.lock().expect("状態をロックできませんでした");
     let state = guard.get_or_insert_with(|| State {
-        shell: None,
-        overlay: None,
+        ui: Vec::new(),
         pages: Vec::new(),
         tabs: Vec::new(),
         active_tab: FIRST_TAB,
         theme: Theme::System,
         popover: None,
         maximized: false,
+        side_width: SIDE_WIDTH,
         closing: false,
     });
     f(state)
@@ -210,6 +228,20 @@ pub fn set_maximized(maximized: bool) {
     }
 }
 
+pub fn side_width() -> i32 {
+    with_state(|state| state.side_width)
+}
+
+/// 左の帯の幅を変える(範囲に収める)。変わったら true
+pub fn set_side_width(width: i32) -> bool {
+    let width = width.clamp(SIDE_WIDTH_MIN, SIDE_WIDTH_MAX);
+    let changed = with_state(|state| std::mem::replace(&mut state.side_width, width) != width);
+    if changed {
+        broadcast();
+    }
+    changed
+}
+
 pub fn set_closing() {
     with_state(|state| state.closing = true);
 }
@@ -223,9 +255,8 @@ pub fn is_closing() -> bool {
 /// ブラウザができたとき、役割ごとに覚える
 pub fn add_browser(role: Role, tab_id: u32, browser: Browser) {
     with_state(|state| match role {
-        Role::Shell => state.shell = Some(browser),
-        Role::Overlay => state.overlay = Some(browser),
         Role::Page => state.pages.push((tab_id, browser)),
+        _ => state.ui.push((role, browser)),
     });
 }
 
@@ -233,33 +264,22 @@ pub fn add_browser(role: Role, tab_id: u32, browser: Browser) {
 pub fn remove_browser(browser: &Browser) -> usize {
     let id = browser.identifier();
     with_state(|state| {
-        let same = |b: &Option<Browser>| b.as_ref().is_some_and(|b| b.identifier() == id);
-        if same(&state.shell) {
-            state.shell = None;
-        }
-        if same(&state.overlay) {
-            state.overlay = None;
-        }
+        state.ui.retain(|(_, b)| b.identifier() != id);
         state.pages.retain(|(_, b)| b.identifier() != id);
-        state.shell.iter().count() + state.overlay.iter().count() + state.pages.len()
+        state.ui.len() + state.pages.len()
     })
 }
 
 /// 開いているブラウザすべて
 pub fn all_browsers() -> Vec<Browser> {
     with_state(|state| {
-        state
-            .shell
-            .iter()
-            .chain(state.overlay.iter())
-            .chain(state.pages.iter().map(|(_, b)| b))
-            .cloned()
-            .collect()
+        state.ui.iter().map(|(_, b)| b).chain(state.pages.iter().map(|(_, b)| b)).cloned().collect()
     })
 }
 
-pub fn overlay_browser() -> Option<Browser> {
-    with_state(|state| state.overlay.clone())
+/// 役割ごとの、画面用のブラウザ
+pub fn ui_browser(role: Role) -> Option<Browser> {
+    with_state(|state| state.ui.iter().find(|(r, _)| *r == role).map(|(_, b)| b.clone()))
 }
 
 /// いま表示しているタブの、ページ用のブラウザ
@@ -271,7 +291,7 @@ pub fn page_browser() -> Option<Browser> {
 
 // ---- 画面へ知らせる(帰り) --------------------------------------------------
 
-/// 状態をまとめたJSON(殻と浮きが受け取る形。ui/src/common/types.ts の AppState)
+/// 状態をまとめたJSON(画面が受け取る形。ui/src/common/types.ts の AppState)
 pub fn state_json() -> String {
     with_state(|state| {
         json!({
@@ -281,6 +301,7 @@ pub fn state_json() -> String {
             "activeTabId": state.active_tab,
             "tabs": state.tabs.iter().map(Tab::to_json).collect::<Vec<_>>(),
             "popover": state.popover.map(|p| json!({ "kind": p.kind.name() })),
+            "sideWidth": state.side_width,
             "version": {
                 "app": env!("CARGO_PKG_VERSION"),
                 "cef": cef_version(),
@@ -306,17 +327,17 @@ fn call(browser: Option<Browser>, code: String) {
     });
 }
 
-/// 状態を、殻と浮きの両方に送る
+/// 状態を、すべての画面用のブラウザに送る
 pub fn broadcast() {
     let json = state_json();
-    let (shell, overlay) = with_state(|state| (state.shell.clone(), state.overlay.clone()));
+    let browsers: Vec<Browser> = with_state(|state| state.ui.iter().map(|(_, b)| b.clone()).collect());
     let code = format!("window.__noctaState && window.__noctaState({json});");
-    call(shell, code.clone());
-    call(overlay, code);
+    for browser in browsers {
+        call(Some(browser), code.clone());
+    }
 }
 
-/// 一度きりの知らせ(ジェスチャーの吹き出しなど)を、殻に送る
+/// 一度きりの知らせ(ジェスチャーの吹き出しなど)を、上の帯に送る
 pub fn notify(event: serde_json::Value) {
-    let shell = with_state(|state| state.shell.clone());
-    call(shell, format!("window.__noctaEvent && window.__noctaEvent({event});"));
+    call(ui_browser(Role::Top), format!("window.__noctaEvent && window.__noctaEvent({event});"));
 }

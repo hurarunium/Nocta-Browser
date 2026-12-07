@@ -1,0 +1,190 @@
+/* 上の帯の見た目。完成図(src/mockup/mockup.css)の上の帯を移したもの。
+   上の帯と左の帯は別のブラウザなので、継ぎ目が見えないよう、どちらも地を --strip の1色にする */
+
+.toolbar {
+  position: relative;
+  height: 100vh;
+  background: var(--strip);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-left: 8px;
+  user-select: none;
+  /* ボタンのない所をつかんで窓を動かす(裏側が、この場所を窓に渡す) */
+  -webkit-app-region: drag;
+}
+
+.toolbar button,
+.toolbar .address {
+  -webkit-app-region: no-drag;
+}
+
+/* Mac の右端に残す、つかめる余白(Windows は窓のボタンを置く) */
+.grip {
+  width: 48px;
+  align-self: stretch;
+  flex: none;
+}
+
+/* Mac の信号機(OS が描く)の場所を空けておく */
+.traffic-space {
+  width: 68px;
+  flex: none;
+}
+
+/* ロゴ(押すとメニュー)。絵は src/assets/nocta.svg */
+.app-logo {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  flex: none;
+}
+
+.app-logo:hover,
+.app-logo.on {
+  background: var(--surface-2);
+}
+
+.logo-mark {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.nav {
+  display: flex;
+  gap: 2px;
+}
+
+.nav-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.nav-btn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.nav-btn:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+.address {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.address:focus-within {
+  border-color: var(--accent);
+}
+
+.address input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.address input::placeholder {
+  color: var(--faint);
+}
+
+/* ジェスチャーの吹き出し(URL欄の真ん中に、短く出す) */
+.gesture-bubble {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  padding: 3px 14px;
+  border-radius: 999px;
+  background: var(--pill);
+  color: var(--accent);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.15s;
+}
+
+.gesture-bubble.show {
+  opacity: 1;
+}
+
+/* 読み込み中の線(上の帯の下の縁、ページの場所の上だけ。--strip-width は状態の左の帯の幅) */
+.progress {
+  position: absolute;
+  left: var(--strip-width);
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  pointer-events: none;
+}
+
+.progress.loading {
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 50% 100%;
+  background-repeat: no-repeat;
+  animation: slide 0.9s linear infinite;
+}
+
+@keyframes slide {
+  from {
+    background-position: -50% 0;
+  }
+  to {
+    background-position: 150% 0;
+  }
+}
+
+/* Windowsの窓のボタン(右端。高さは帯いっぱい) */
+.win-controls {
+  display: flex;
+  align-self: stretch;
+  margin-left: 2px;
+}
+
+.win-btn {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  color: var(--muted);
+}
+
+.win-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.win-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.win-btn.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}

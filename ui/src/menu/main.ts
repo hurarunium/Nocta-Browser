@@ -1,11 +1,11 @@
-// 浮き(開いた部品の四角だけ、ページの上に重ねる画面)のスクリプト。
+// メニュー(親の窓の子の、小さな別の窓に出す画面)のスクリプト。
 // 裏側から状態を受け取り、開いている部品を1つだけ描いて、その大きさを測って裏側へ送る。
-// 裏側は、その大きさで浮きを見せ、焦点を移す。外(殻・ページ)を押すと焦点が外れるので閉じる(Phase 1)。
+// 裏側は、その大きさでメニューの窓を見せ、焦点を移す。外を押すと焦点が外れるので閉じる(関門3)。
 
 import "../common/base.css";
-import "./overlay.css";
+import "./menu.css";
 import { icon } from "../common/icons";
-import { onState, send } from "../common/ipc";
+import { onState, report, send } from "../common/ipc";
 import { applyTheme } from "../common/theme";
 import type { AppState } from "../common/types";
 
@@ -32,7 +32,7 @@ function render(state: AppState): void {
   }
   rootEl.innerHTML = renderMenu();
   open = true;
-  // 隠れている間も、大きさは測れる(レイアウトは描かなくても計算される)
+  // 窓が隠れている間も、大きさは測れる(レイアウトは描かなくても計算される)
   const box = rootEl.firstElementChild!.getBoundingClientRect();
   send("popover/size", { w: Math.ceil(box.width), h: Math.ceil(box.height) }).catch((e) => console.error(e));
 }
@@ -46,11 +46,7 @@ async function close(): Promise<void> {
   await send("popover/close");
 }
 
-function report(promise: Promise<unknown>): void {
-  promise.catch((e) => console.error(e));
-}
-
-// 外(殻・ページ)を押すと、このブラウザから焦点が外れる
+// 外(上の帯・左の帯・ページ・ほかのアプリ)を押すと、メニューの窓から焦点が外れる
 window.addEventListener("blur", () => report(close()));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") report(close());
@@ -70,5 +66,5 @@ document.addEventListener("click", (e) => {
   );
 });
 
-// 浮きでは、右クリックのメニューを出さない
+// メニューでは、右クリックのメニューを出さない
 document.addEventListener("contextmenu", (e) => e.preventDefault());

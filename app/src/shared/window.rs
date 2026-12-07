@@ -1,10 +1,17 @@
-//! 窓の組み立て(設計書「窓の組み立て」「窓の枠」。P-07)。Phase 1 の試作 proto.rs を本物に移したもの。
+//! 窓の組み立て(設計書「窓の組み立て」「浮かぶ部品」「窓の枠」。P-07)。試作の関門3(proto2)の形。
 //!
-//! - 殻(Role::Shell): 窓いっぱいの画面用のブラウザ。上の帯・左の帯・設定を描く
-//! - ページ(Role::Page): 殻が測ったページの四角(ipc/layout)に、add_overlay_view で重ねる
-//! - 浮き(Role::Overlay): 開いた部品の四角だけに重ねる、不透明の画面用のブラウザ。
-//!   窓ありのブラウザは透明にできない(Phase 1)ので、影と部品の外の幕は無い
-//! - 窓は枠なし。殻の `-webkit-app-region: drag` の場所を、つかめる場所として窓に渡す
+//! 重ねない(add_overlay_view を使わない)。Macでは、重ねたビューが1つでもあると入力が正しく届かないため(12/07)。
+//!
+//! ```text
+//! 窓(縦の箱)
+//! ├ 上の帯(Role::Top。高さ40、伸びない)
+//! └ 本体(横の箱、伸びる)
+//!    ├ 左の帯(Role::Side。幅は帯の幅、伸びない)
+//!    └ ページの場所(横の箱、伸びる)
+//!       ├ ページ(Role::Page。伸びる)
+//!       └ 画面(Role::Screen。設定など。ふだんは隠す)
+//! メニューの窓(親の窓の子の、枠なしの小さな別の窓。中は Role::Menu)
+//! ```
 //!
 //! 窓・ビューは、UIのスレッドだけで触る。
 
@@ -24,17 +31,22 @@ const STYLE: RuntimeStyle = RuntimeStyle::ALLOY;
 
 /// 最初にページで開くURL(ホームは Phase 4)
 const START_URL: &str = "https://www.google.com/";
-const SHELL_URL: &str = "app://ui/index.html";
-const OVERLAY_URL: &str = "app://ui/overlay.html";
+const TOP_URL: &str = "app://ui/top.html";
+const SIDE_URL: &str = "app://ui/side.html";
+const SCREEN_URL: &str = "app://ui/screen.html";
+const MENU_URL: &str = "app://ui/menu.html";
 
-/// 殻と浮きの、描く前の地の色(暗い配色の帯の色。ui の CSS の --strip)。白く光らないようにする
+/// 上の帯の高さ(CSSの --titlebar-height と同じ)
+const TOP_HEIGHT: i32 = 40;
+
+/// 画面用のブラウザの、描く前の地の色(暗い配色の帯の色。ui の CSS の --strip)。白く光らないようにする
 const UI_BACKGROUND: u32 = 0xFF0A101B;
 
-/// 浮きを開く位置を、窓の端からこれだけ離す
+/// メニューを開く位置を、窓の端からこれだけ離す
 const POPOVER_MARGIN: i32 = 8;
 
-/// 浮きが閉じた直後に、同じ部品を開く依頼が来たら、開き直さない。
-/// ロゴをもう一度押して閉じようとしたとき、浮きの焦点が外れて先に閉じるため
+/// メニューが閉じた直後に、同じ部品を開く依頼が来たら、開き直さない。
+/// ロゴをもう一度押して閉じようとしたとき、メニューの焦点が外れて先に閉じるため
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
 // 窓とタスクバーのアイコン。絵は tools/icon で、ui/src/assets/nocta.svg から作る(cargo run -p icon)
@@ -46,15 +58,15 @@ const ICON_64: &[u8] = include_bytes!("../../resources/icon/nocta-64.png");
 #[derive(Default)]
 struct Ui {
     window: Option<Window>,
+    side_view: Option<BrowserView>,
+    /// ページの場所(ページと画面を並べる箱)
+    pages_panel: Option<Panel>,
     page_view: Option<BrowserView>,
-    page_overlay: Option<OverlayController>,
-    overlay_view: Option<BrowserView>,
-    overlay_controller: Option<OverlayController>,
-    /// 殻が測ったページの四角
-    page_rect: Rect,
-    /// 浮きが閉じた時刻と、閉じた部品
+    screen_view: Option<BrowserView>,
+    menu_window: Option<Window>,
+    /// メニューの窓が閉じた時刻と、閉じた部品
     popover_closed: Option<(PopoverKind, Instant)>,
-    /// 殻と浮きの通信の文脈(app:// を登録したもの)
+    /// 画面用のブラウザの通信の文脈(app:// を登録したもの)
     ui_context: Option<RequestContext>,
 }
 
@@ -70,7 +82,7 @@ fn window() -> Option<Window> {
 
 /// 窓を作る(on_context_initialized から呼ぶ)
 pub fn create() {
-    // 殻と浮きの通信の文脈: 専用に作り(保存しない)、そこにだけ app:// を登録する。
+    // 画面用のブラウザの通信の文脈: 専用に作り(保存しない)、そこにだけ app:// を登録する。
     // ページ用のブラウザは既定の文脈を使うので、ページからは app:// に届かない
     let ui_context = request_context_create_context(Some(&RequestContextSettings::default()), None)
         .expect("画面用の通信の文脈を作れませんでした");
@@ -80,38 +92,110 @@ pub fn create() {
         Some(&CefString::from(scheme::UI_HOST)),
         Some(&mut factory),
     );
-    let mut shell_context = ui_context.clone();
-    let shell_view = create_view(Role::Shell, 0, SHELL_URL, Some(&mut shell_context));
     UI.with_borrow_mut(|ui| ui.ui_context = Some(ui_context));
 
-    let mut delegate = NoctaWindowDelegate::new(RefCell::new(shell_view));
+    let mut delegate = NoctaWindowDelegate::new();
     window_create_top_level(Some(&mut delegate));
 }
 
-fn create_view(role: Role, tab_id: u32, url: &str, context: Option<&mut RequestContext>) -> Option<BrowserView> {
+/// ブラウザのビューを作る。画面用のブラウザは、app:// を登録した文脈を使う
+fn create_view(role: Role, tab_id: u32, url: &str) -> Option<BrowserView> {
     let mut settings = BrowserSettings::default();
-    if role != Role::Page {
+    let mut context = None;
+    if role.is_ui() {
         settings.background_color = UI_BACKGROUND;
+        context = UI.with_borrow(|ui| ui.ui_context.clone());
     }
     let mut client = BrowserClient::new(role, tab_id);
-    let mut delegate = NoctaViewDelegate::new(STYLE);
+    let mut delegate = NoctaViewDelegate::new(role);
     browser_view_create(
         Some(&mut client),
         Some(&CefString::from(url)),
         Some(&settings),
         None,
-        context,
+        context.as_mut(),
         Some(&mut delegate),
     )
 }
 
-/// ビューを窓に重ねる。はじめは隠しておく(ページは殻から四角が届いてから、浮きは部品を開いてから見せる)
-fn attach(window: &Window, view: &BrowserView) -> Option<OverlayController> {
-    let mut view = View::from(view);
-    let overlay = window.add_overlay_view(Some(&mut view), DockingMode::CUSTOM, 1)?;
-    overlay.set_bounds(Some(&Rect::default()));
-    overlay.set_visible(0);
-    Some(overlay)
+/// 横か縦の箱の決まり。交わる向きは、いっぱいに伸ばす
+fn box_settings(horizontal: bool) -> BoxLayoutSettings {
+    BoxLayoutSettings {
+        horizontal: horizontal as i32,
+        cross_axis_alignment: AxisAlignment::STRETCH,
+        ..Default::default()
+    }
+}
+
+/// 箱に子のビューを足し、伸び方を決める(0: 伸びない、1: 残りを分ける)
+fn add_to_box(parent: &impl ViewParent, layout: &BoxLayout, view: &mut View, flex: i32) {
+    parent.add_child(view);
+    layout.set_flex_for_view(Some(view), flex);
+}
+
+/// 子のビューを持てるもの(窓と Panel)
+trait ViewParent {
+    fn add_child(&self, view: &mut View);
+}
+
+impl ViewParent for Window {
+    fn add_child(&self, view: &mut View) {
+        self.add_child_view(Some(view));
+    }
+}
+
+impl ViewParent for Panel {
+    fn add_child(&self, view: &mut View) {
+        self.add_child_view(Some(view));
+    }
+}
+
+/// 窓の中身を並べる(上の図)
+fn build(window: &Window) {
+    // 窓: 縦の箱 [上の帯 / 本体]
+    let Some(column) = window.set_to_box_layout(Some(&box_settings(false))) else { return };
+    if let Some(top) = create_view(Role::Top, 0, TOP_URL) {
+        add_to_box(window, &column, &mut View::from(&top), 0);
+    }
+    let Some(body) = panel_create(None) else { return };
+    add_to_box(window, &column, &mut View::from(&body), 1);
+
+    // 本体: 横の箱 [左の帯 / ページの場所]
+    let Some(row) = body.set_to_box_layout(Some(&box_settings(true))) else { return };
+    let side_view = create_view(Role::Side, 0, SIDE_URL);
+    if let Some(side) = side_view.as_ref() {
+        add_to_box(&body, &row, &mut View::from(side), 0);
+    }
+    let Some(pages_panel) = panel_create(None) else { return };
+    add_to_box(&body, &row, &mut View::from(&pages_panel), 1);
+
+    // ページの場所: 横の箱 [ページ / 画面]。画面は、ページの代わりに出すときだけ見せる
+    let Some(pages_row) = pages_panel.set_to_box_layout(Some(&box_settings(true))) else { return };
+    state::add_tab(FIRST_TAB, START_URL);
+    let page_view = create_view(Role::Page, FIRST_TAB, START_URL);
+    if let Some(page) = page_view.as_ref() {
+        add_to_box(&pages_panel, &pages_row, &mut View::from(page), 1);
+    }
+    let screen_view = create_view(Role::Screen, 0, SCREEN_URL);
+    if let Some(screen) = screen_view.as_ref() {
+        let mut view = View::from(screen);
+        add_to_box(&pages_panel, &pages_row, &mut view, 1);
+        view.set_visible(0);
+    }
+
+    UI.with_borrow_mut(|ui| {
+        ui.window = Some(window.clone());
+        ui.side_view = side_view;
+        ui.pages_panel = Some(pages_panel);
+        ui.page_view = page_view;
+        ui.screen_view = screen_view;
+    });
+
+    // メニューの窓(はじめは隠しておく。部品を開くときに見せる)
+    let menu_view = create_view(Role::Menu, 0, MENU_URL);
+    let mut delegate = MenuWindowDelegate::new(RefCell::new(menu_view), window.clone());
+    let menu_window = window_create_top_level(Some(&mut delegate));
+    UI.with_borrow_mut(|ui| ui.menu_window = menu_window);
 }
 
 /// PNG を、画面の倍率ごとに1枚ずつ持つ画像にする(倍率, PNG)
@@ -137,29 +221,49 @@ fn set_window_icons(window: &Window) {
     }
 }
 
-// ---- 殻からの依頼で動かす(UIのスレッド) ------------------------------------
+// ---- 画面からの依頼で動かす(UIのスレッド) ----------------------------------
 
-/// 殻が測った、ページの四角を受け取る
-pub fn set_page_rect(rect: Rect) {
-    UI.with_borrow_mut(|ui| ui.page_rect = rect);
-    refresh_page_visibility();
-}
-
-/// ページを、四角に合わせて見せる。四角が無いときと、設定を開いているときは隠す
-pub fn refresh_page_visibility() {
-    let web = state::active_tab().is_some_and(|tab| tab.view == TabView::Web);
+/// いまのタブに合わせて、ページの場所にページか画面(設定など)を出す
+pub fn refresh_tab_view() {
+    let web = state::active_tab().is_none_or(|tab| tab.view == TabView::Web);
     UI.with_borrow(|ui| {
-        let Some(overlay) = ui.page_overlay.as_ref() else { return };
-        let rect = &ui.page_rect;
-        overlay.set_bounds(Some(rect));
-        let visible = web && rect.width > 0 && rect.height > 0;
-        if (overlay.is_visible() != 0) != visible {
-            overlay.set_visible(visible as i32);
+        if let Some(page) = ui.page_view.as_ref() {
+            View::from(page).set_visible(web as i32);
+        }
+        if let Some(screen) = ui.screen_view.as_ref() {
+            View::from(screen).set_visible((!web) as i32);
+        }
+        if let Some(panel) = ui.pages_panel.as_ref() {
+            panel.layout();
         }
     });
 }
 
-/// 浮きに部品を開く。大きさは、浮きの画面が測って送ってくる(size_popover)ので、それまでは見せない
+/// ページの場所に出しているもの(ページか画面)に、キーの入力を移す
+pub fn focus_content() {
+    let web = state::active_tab().is_none_or(|tab| tab.view == TabView::Web);
+    let browser = if web { state::page_browser() } else { state::ui_browser(Role::Screen) };
+    if let Some(host) = browser.and_then(|b| b.host()) {
+        host.set_focus(1);
+    }
+}
+
+/// 左の帯の幅を変え、並べ直す
+pub fn set_side_width(width: i32) {
+    if !state::set_side_width(width) {
+        return;
+    }
+    UI.with_borrow(|ui| {
+        if let Some(side) = ui.side_view.as_ref() {
+            View::from(side).invalidate_layout();
+        }
+        if let Some(window) = ui.window.as_ref() {
+            window.layout();
+        }
+    });
+}
+
+/// メニューの窓に部品を開く。大きさは、メニューの画面が状態を受け取って測り、送ってくる(size_popover)
 pub fn open_popover(kind: PopoverKind, x: i32, y: i32) {
     let just_closed = UI.with_borrow(|ui| {
         ui.popover_closed.is_some_and(|(closed, at)| closed == kind && at.elapsed() < REOPEN_GUARD)
@@ -176,36 +280,42 @@ pub fn open_popover(kind: PopoverKind, x: i32, y: i32) {
     state::set_popover(Some(Popover { kind, x, y }));
 }
 
-/// 浮きの画面が測った、部品の大きさに合わせて見せる
+/// メニューの画面が測った、部品の大きさに合わせて、メニューの窓を見せる
 pub fn size_popover(width: i32, height: i32) {
     let Some(popover) = state::popover() else { return };
-    let Some(window) = window() else { return };
-    let size = window.bounds();
-    // 窓の外へはみ出さないよう、右と下を寄せる
-    let x = popover.x.min(size.width - width - POPOVER_MARGIN).max(0);
-    let y = popover.y.min(size.height - height - POPOVER_MARGIN).max(0);
-    UI.with_borrow(|ui| {
-        if let Some(overlay) = ui.overlay_controller.as_ref() {
-            overlay.set_bounds(Some(&Rect { x, y, width, height }));
-            overlay.set_visible(1);
-        }
-    });
-    // 焦点を浮きに移す。外(殻・ページ)を押すと焦点が外れ、浮きの画面が閉じる依頼を送る
-    if let Some(host) = state::overlay_browser().and_then(|b| b.host()) {
+    let Some((window, menu)) = UI.with_borrow(|ui| Some((ui.window.clone()?, ui.menu_window.clone()?))) else {
+        return;
+    };
+    // 窓の外へはみ出さないよう、右と下を寄せる(窓の中の座標)
+    let area = window.client_area_bounds_in_screen();
+    let x = popover.x.min(area.width - width - POPOVER_MARGIN).max(0);
+    let y = popover.y.min(area.height - height - POPOVER_MARGIN).max(0);
+    menu.set_bounds(Some(&Rect { x: area.x + x, y: area.y + y, width, height }));
+    menu.show();
+    // 焦点をメニューに移す。外を押すと焦点が外れ、メニューの画面が閉じる依頼を送る
+    if let Some(host) = state::ui_browser(Role::Menu).and_then(|b| b.host()) {
         host.set_focus(1);
     }
 }
 
-/// 浮きを閉じる
+/// メニューの窓を閉じる
 pub fn close_popover() {
     let Some(popover) = state::popover() else { return };
-    UI.with_borrow_mut(|ui| {
+    let (window, menu) = UI.with_borrow_mut(|ui| {
         ui.popover_closed = Some((popover.kind, Instant::now()));
-        if let Some(overlay) = ui.overlay_controller.as_ref() {
-            overlay.set_visible(0);
-        }
+        (ui.window.clone(), ui.menu_window.clone())
     });
     state::set_popover(None);
+    let Some(menu) = menu else { return };
+    if menu.is_visible() == 0 {
+        return;
+    }
+    menu.hide();
+    // 隠したメニューの窓が焦点を持ったままになり、キーが届かなくなるので、親の窓とページへ戻す(関門3)
+    if let Some(window) = window {
+        window.activate();
+    }
+    focus_content();
 }
 
 /// 窓のボタン(最小化・最大化・閉じる)
@@ -225,8 +335,7 @@ pub fn window_op(op: &str) {
     }
 }
 
-/// 窓を閉じる(Macの「終了」から)
-#[allow(dead_code)] // Windowsでは使わない
+/// 窓を閉じる(Macの「終了」から)。ブラウザが1つ閉じるたびにも呼ぶ(can_close が、残りのブラウザに閉じるよう頼み直す)
 pub fn close() {
     if let Some(window) = window() {
         window.close();
@@ -251,27 +360,17 @@ pub fn set_title(title: &str) {
     }
 }
 
-/// 殻の「つかめる場所」を、窓に渡す(殻は窓いっぱいなので、座標はそのまま)
+/// 上の帯の「つかめる場所」を、窓に渡す。上の帯は窓の左上にあるので、座標はそのまま使える
 pub fn set_draggable_regions(regions: Option<&[DraggableRegion]>) {
     if let Some(window) = window() {
         window.set_draggable_regions(regions);
     }
 }
 
-/// 重ねたブラウザが閉じ終わったら、窓をもう一度閉じる。
-/// 重ねたブラウザは、閉じても窓に知らせないため(Phase 1)
-pub fn close_again() {
-    if let Some(window) = window() {
-        window.close();
-    }
-}
-
 // ---- 窓とビューの決まり ------------------------------------------------------
 
 wrap_window_delegate! {
-    struct NoctaWindowDelegate {
-        shell_view: RefCell<Option<BrowserView>>,
-    }
+    struct NoctaWindowDelegate {}
 
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
@@ -288,40 +387,23 @@ wrap_window_delegate! {
     impl WindowDelegate {
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(window) = window else { return };
-            let shell_view = self.shell_view.borrow();
-            let Some(shell_view) = shell_view.as_ref() else { return };
-
-            // 殻は窓いっぱい
-            window.set_to_fill_layout();
-            let mut shell = View::from(shell_view);
-            window.add_child_view(Some(&mut shell));
-
-            UI.with_borrow_mut(|ui| {
-                ui.window = Some(window.clone());
-                // ページを重ねる(殻から四角が届くまでは隠しておく)
-                state::add_tab(FIRST_TAB, START_URL);
-                ui.page_view = create_view(Role::Page, FIRST_TAB, START_URL, None);
-                ui.page_overlay = ui.page_view.as_ref().and_then(|view| attach(window, view));
-                // 浮きは、ページより後に重ねて、いちばん上にする(後から重ねたものが上に来る)。
-                // Phase 3 でタブのページを足したら、浮きを外して重ね直す
-                let mut context = ui.ui_context.clone();
-                ui.overlay_view = create_view(Role::Overlay, 0, OVERLAY_URL, context.as_mut());
-                ui.overlay_controller = ui.overlay_view.as_ref().and_then(|view| attach(window, view));
-            });
-
+            build(window);
             set_title("");
             set_window_icons(window);
             window.show();
         }
 
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            *self.shell_view.borrow_mut() = None;
             UI.with_borrow_mut(|ui| *ui = Ui::default());
         }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            // すべてのブラウザに閉じるよう頼む。重ねたブラウザが閉じ終わると、もう一度ここへ来る(close_again)
+            // メニューの窓を閉じ、すべてのブラウザに閉じるよう頼む。
+            // ブラウザが1つ閉じるたびに、もう一度ここへ来る(client.rs の on_before_close)
             state::set_closing();
+            if let Some(menu) = UI.with_borrow(|ui| ui.menu_window.clone()) {
+                menu.close();
+            }
             let mut can_close = 1;
             for browser in state::all_browsers() {
                 if let Some(host) = browser.host()
@@ -356,10 +438,10 @@ wrap_window_delegate! {
         }
 
         fn titlebar_height(&self, _window: Option<&mut Window>, titlebar_height: Option<&mut f32>) -> i32 {
-            // Mac の信号機を、上の帯(40px)の真ん中に置く
+            // Mac の信号機を、上の帯の真ん中に置く
             match titlebar_height {
                 Some(height) if cfg!(target_os = "macos") => {
-                    *height = 40.0;
+                    *height = TOP_HEIGHT as f32;
                     1
                 }
                 _ => 0,
@@ -371,8 +453,62 @@ wrap_window_delegate! {
             if let Some(window) = window {
                 state::set_maximized(window.is_maximized() != 0);
             }
-            // 窓の大きさが変わったら、開いている部品は閉じる(位置がずれるため)
+            // 窓が動いた・大きさが変わったら、開いている部品は閉じる(位置がずれるため)
             close_popover();
+        }
+
+        fn window_runtime_style(&self) -> RuntimeStyle {
+            STYLE
+        }
+    }
+}
+
+wrap_window_delegate! {
+    // メニューの窓。親の窓の子の、枠なしの小さな窓(is_menu)。中は、メニューの画面いっぱい
+    struct MenuWindowDelegate {
+        view: RefCell<Option<BrowserView>>,
+        parent: Window,
+    }
+
+    impl ViewDelegate {}
+
+    impl PanelDelegate {}
+
+    impl WindowDelegate {
+        fn on_window_created(&self, window: Option<&mut Window>) {
+            let Some(window) = window else { return };
+            window.set_to_fill_layout();
+            if let Some(view) = self.view.borrow().as_ref() {
+                window.add_child_view(Some(&mut View::from(view)));
+            }
+        }
+
+        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
+            *self.view.borrow_mut() = None;
+        }
+
+        fn parent_window(
+            &self,
+            _window: Option<&mut Window>,
+            is_menu: Option<&mut i32>,
+            can_activate_menu: Option<&mut i32>,
+        ) -> Option<Window> {
+            if let Some(is_menu) = is_menu {
+                *is_menu = 1;
+            }
+            // メニューの中の入力欄にも打てるよう、焦点を受け取れるようにする
+            if let Some(can_activate_menu) = can_activate_menu {
+                *can_activate_menu = 1;
+            }
+            Some(self.parent.clone())
+        }
+
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+
+        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
+            1
         }
 
         fn window_runtime_style(&self) -> RuntimeStyle {
@@ -383,18 +519,25 @@ wrap_window_delegate! {
 
 wrap_browser_view_delegate! {
     struct NoctaViewDelegate {
-        runtime_style: RuntimeStyle,
+        role: Role,
     }
 
     impl ViewDelegate {
+        // 箱の中での大きさ。幅か高さが0の大きさは「決めない」の扱いになり、ブラウザの既定の大きさが使われる。
+        // そのため、決めない向き(箱で伸ばす向き)にも1を入れる(関門3)
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 800, height: 600 }
+            match self.role {
+                Role::Top => Size { width: 1, height: TOP_HEIGHT },
+                Role::Side => Size { width: state::side_width(), height: 1 },
+                Role::Menu => Size { width: 200, height: 100 },
+                Role::Screen | Role::Page => Size { width: 1, height: 1 },
+            }
         }
     }
 
     impl BrowserViewDelegate {
         fn browser_runtime_style(&self) -> RuntimeStyle {
-            self.runtime_style
+            STYLE
         }
     }
 }
