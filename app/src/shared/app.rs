@@ -9,6 +9,21 @@ wrap_app! {
     pub struct BrowserApp;
 
     impl App {
+        fn on_before_command_line_processing(
+            &self,
+            _process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            // Macのデバッグ版では、Cookieなどを暗号化する鍵を、キーチェーンではなく仮の鍵で持つ。
+            // デバッグ版は仮の署名で、ビルドのたびに署名が変わり、キーチェーンが毎回パスワードを求めるため。
+            // リリース版の鍵の扱いは、Phase 8(パスワード)の前に決める
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if let Some(command_line) = command_line {
+                command_line.append_switch(Some(&CefString::from("use-mock-keychain")));            }
+            #[cfg(not(all(target_os = "macos", debug_assertions)))]
+            let _ = command_line;
+        }
+
         fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
             // app:// を、普通のWebと同じ扱い(相対パス・fetch・モジュール)ができる形で登録する。
             // どのプロセスでも同じ登録が要る
