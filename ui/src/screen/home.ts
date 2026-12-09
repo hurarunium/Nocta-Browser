@@ -46,7 +46,8 @@ export async function loadHomeInfo(): Promise<HomeInfo> {
 export function renderHome(s: AppState, info: HomeInfo | null): string {
   const now = new Date();
   const pack = info?.pack ?? null;
-  const picture = info?.picture != null;
+  // 自分の絵は、設定で「自分の絵」を選んでいて、絵があるときだけ出す
+  const picture = info?.picture != null && s.settings.home_background === "picture";
   const era = pack?.era ? `<span class="home-era">${esc(pack.era)}</span>` : "";
   const cards = s.workspaces
     .map(

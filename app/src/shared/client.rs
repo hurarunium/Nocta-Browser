@@ -5,8 +5,11 @@ use super::history;
 use super::inject::GESTURE_MESSAGE;
 use super::keyboard::AppKeyboardHandler;
 use super::navigation;
-use super::state::{self, Role};
+use super::permissions;
+use super::settings;
+use super::state::{self, Role, TabView};
 use super::tabs;
+use super::tools;
 use super::ui_thread;
 use super::window;
 use cef::*;
@@ -37,7 +40,12 @@ wrap_client! {
         }
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
-            Some(NoctaContextMenuHandler::new(self.role))
+            Some(NoctaContextMenuHandler::new(self.role, self.tab_id))
+        }
+
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            // ページからの許可(カメラ・通知など)は、ページ用のブラウザでだけ受ける
+            (self.role == Role::Page).then(|| NoctaPermissionHandler::new(self.tab_id))
         }
 
         fn focus_handler(&self) -> Option<FocusHandler> {
@@ -86,34 +94,25 @@ fn arrows_of(dirs: &str) -> String {
         .collect()
 }
 
-/// ジェスチャーを動かし、上の帯の吹き出しに、何をしたかを出す(線は描かない。設計書「ジェスチャー」)。
-/// 割り当てを設定で変えられるようにするのは Phase 5。いまは既定の5つ(完成図の DEFAULT_SETTINGS)
+/// ジェスチャーを、設定の割り当てどおりに動かし、上の帯の吹き出しに、何をしたかを出す
+/// (線は描かない。設計書「ジェスチャー」)。割り当ての無い向き・「何もしない」は、何も出さない
 fn run_gesture(dirs: &str) {
-    let label = match dirs {
-        "DR" => {
+    let Some(action) = settings::gesture_action(dirs) else { return };
+    match action.as_str() {
+        "closeTab" => {
             if let Some(tab) = state::active_tab() {
                 tabs::close(tab.id);
             }
-            "タブを閉じる"
         }
-        "D" => {
-            tabs::open_new();
-            "新しいタブ"
-        }
-        "L" => {
-            navigation::go_back();
-            "戻る"
-        }
-        "R" => {
-            navigation::go_forward();
-            "進む"
-        }
-        "UD" => {
-            navigation::reload();
-            "再読み込み"
-        }
+        "back" => navigation::go_back(),
+        "forward" => navigation::go_forward(),
+        "newTab" => tabs::open_new(),
+        "reload" => navigation::reload(),
+        "home" => navigation::set_view(TabView::Home),
+        "nextWorkspace" => tabs::next_workspace(),
         _ => return,
-    };
+    }
+    let label = settings::action_label(&action);
     state::notify(json!({ "kind": "gesture", "text": format!("{} {label}", arrows_of(dirs)) }));
 }
 
@@ -189,6 +188,13 @@ wrap_load_handler! {
             }
         }
 
+        // 読み込みが終わったら、倍率を読み直す(Chromium はサイトごとに倍率を覚えている)
+        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: ::std::os::raw::c_int) {
+            if self.tab_id != 0 && frame.is_some_and(|frame| frame.is_main() != 0) {
+                tools::refresh_zoom(self.tab_id);
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut Browser>,
@@ -228,28 +234,154 @@ wrap_drag_handler! {
     }
 }
 
+/// ページの右クリックのメニューに足す項目の番号(CEF の MENU_ID_USER_FIRST から)
+const MENU_OPEN_LINK: i32 = 26500;
+const MENU_INSPECT: i32 = 26501;
+
+/// ページの右クリックのメニューを、決めた項目だけで作り直す(P-09)。
+/// 戻る・進む・再読み込み・編集(切り取り・コピー・貼り付け・すべて選択)・リンクを新しいタブで開く・検証。
+/// CEF が持つ項目(戻るなど)は、CEF の番号で入れれば CEF が動かす。足した項目は on_context_menu_command で動かす
+fn build_page_menu(browser: Option<&Browser>, params: &ContextMenuParams, model: &MenuModel) {
+    model.clear();
+    let add = |id: i32, label: &str, enabled: bool| {
+        model.add_item(id, Some(&CefString::from(label)));
+        model.set_enabled(id, enabled as i32);
+    };
+    let separate = || {
+        if model.count() > 0 && model.type_at(model.count() - 1) != MenuItemType::SEPARATOR {
+            model.add_separator();
+        }
+    };
+    let link = CefString::from(&params.link_url()).to_string();
+    if !link.is_empty() {
+        add(MENU_OPEN_LINK, "リンクを新しいタブで開く", true);
+        separate();
+    }
+    let editable = params.is_editable() != 0;
+    let has_selection = !CefString::from(&params.selection_text()).to_string().is_empty();
+    type Flag = sys::cef_context_menu_edit_state_flags_t;
+    let flags = Flag::from(params.edit_state_flags()).0;
+    let can = |flag: Flag| flags & flag.0 != 0;
+    if editable {
+        add(MenuId::UNDO.get_raw() as i32, "元に戻す", can(Flag::CM_EDITFLAG_CAN_UNDO));
+        add(MenuId::REDO.get_raw() as i32, "やり直す", can(Flag::CM_EDITFLAG_CAN_REDO));
+        separate();
+        add(MenuId::CUT.get_raw() as i32, "切り取り", can(Flag::CM_EDITFLAG_CAN_CUT));
+        add(MenuId::COPY.get_raw() as i32, "コピー", can(Flag::CM_EDITFLAG_CAN_COPY));
+        add(MenuId::PASTE.get_raw() as i32, "貼り付け", can(Flag::CM_EDITFLAG_CAN_PASTE));
+        add(MenuId::SELECT_ALL.get_raw() as i32, "すべて選択", can(Flag::CM_EDITFLAG_CAN_SELECT_ALL));
+        separate();
+    } else if has_selection {
+        add(MenuId::COPY.get_raw() as i32, "コピー", true);
+        separate();
+    }
+    if !editable && link.is_empty() && !has_selection {
+        let (back, forward) = browser.map_or((false, false), |b| (b.can_go_back() != 0, b.can_go_forward() != 0));
+        add(MenuId::BACK.get_raw() as i32, "戻る", back);
+        add(MenuId::FORWARD.get_raw() as i32, "進む", forward);
+        add(MenuId::RELOAD.get_raw() as i32, "再読み込み", true);
+        separate();
+    }
+    add(MENU_INSPECT, "検証", true);
+}
+
 wrap_context_menu_handler! {
     struct NoctaContextMenuHandler {
         role: Role,
+        tab_id: u32,
     }
 
     impl ContextMenuHandler {
         fn on_before_context_menu(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             params: Option<&mut ContextMenuParams>,
             model: Option<&mut MenuModel>,
         ) {
-            // 画面用のブラウザでは、入力欄(コピー・貼り付け)のほかは、右クリックのメニューを出さない。
-            // ページのメニューを絞るのは Phase 5
+            let (Some(params), Some(model)) = (params, model) else { return };
             if self.role == Role::Page {
+                build_page_menu(browser.as_deref(), params, model);
                 return;
             }
-            let editable = params.is_some_and(|params| params.is_editable() != 0);
-            if !editable && let Some(model) = model {
+            // 画面用のブラウザでは、入力欄(コピー・貼り付け)のほかは、右クリックのメニューを出さない
+            if params.is_editable() == 0 {
                 model.clear();
             }
+        }
+
+        fn on_context_menu_command(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            command_id: ::std::os::raw::c_int,
+            _event_flags: EventFlags,
+        ) -> ::std::os::raw::c_int {
+            let (Some(browser), Some(params)) = (browser, params) else { return 0 };
+            match command_id {
+                MENU_OPEN_LINK => {
+                    let url = CefString::from(&params.link_url()).to_string();
+                    if openable(&url) {
+                        let opener = self.tab_id;
+                        ui_thread::post(move || tabs::open_from_page(opener, &url, true));
+                    }
+                    1
+                }
+                MENU_INSPECT => {
+                    tools::inspect_at(browser, params.xcoord(), params.ycoord());
+                    1
+                }
+                // ほか(戻る・コピーなど)は、CEF に任せる
+                _ => 0,
+            }
+        }
+    }
+}
+
+wrap_permission_handler! {
+    struct NoctaPermissionHandler {
+        tab_id: u32,
+    }
+
+    impl PermissionHandler {
+        // 通知・位置情報など。1を返すと、こちらで返事をする
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            prompt_id: u64,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> ::std::os::raw::c_int {
+            let Some(callback) = callback else { return 0 };
+            let origin = requesting_origin.map(CefString::to_string).unwrap_or_default();
+            permissions::request_prompt(self.tab_id, prompt_id, &origin, requested_permissions, callback.clone());
+            1
+        }
+
+        fn on_dismiss_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            prompt_id: u64,
+            _result: PermissionRequestResult,
+        ) {
+            permissions::on_dismissed(prompt_id);
+        }
+
+        // カメラ・マイク・画面の共有
+        fn on_request_media_access_permission(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> ::std::os::raw::c_int {
+            let Some(callback) = callback else { return 0 };
+            let origin = requesting_origin.map(CefString::to_string).unwrap_or_default();
+            permissions::request_media(self.tab_id, &origin, requested_permissions, callback.clone());
+            1
         }
     }
 }
@@ -343,7 +475,8 @@ wrap_life_span_handler! {
                 window::page_closed(browser);
             }
             if state::remove_browser(browser) == 0 {
-                // すべて閉じたら、アプリを終える
+                // すべて閉じたら、起動している間だけ覚えた許可を消して、アプリを終える
+                permissions::forget_allowed();
                 quit_message_loop();
             } else if state::is_closing() {
                 // 閉じる途中なら、窓をもう一度閉じる。残りのブラウザに閉じるよう頼み直し、

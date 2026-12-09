@@ -15,37 +15,72 @@ pub const GESTURE_MESSAGE: &str = "nocta.gesture";
 const SEND_NAME: &str = "__noctaSend";
 
 /// 右ボタンで引いた向きを「L」「R」「U」「D」の並びにして送る。
-/// 引いたあとだけ右クリックのメニューを止め、引かなかったときは、いつもどおりメニューを出す
+/// 引いたあとだけ右クリックのメニューを止め、引かなかったときは、いつもどおりメニューを出す。
+///
+/// Mac では、⌃(control)を押したまま左ボタンでなぞる(設計書の補足 browser-design-phase5-20261209 の案C)。
+/// ⌃+クリックは Mac では右クリックの代わりで、押した瞬間にメニューが出てなぞれないので、
+/// ⌃+左ボタンのメニューは止め、文字の選択も止める。
+/// Mac の右ボタンは、押した瞬間に右クリックのメニューが出る(contextmenu が押したときに届く。12/09 確かめた)ので、
+/// なぞりには使わず、いつもどおりメニューを出す。
+/// `__MAC__` は、差し込む前に true・false に置き換える
 const GESTURE_SCRIPT: &str = r#"
-(function (send) {
+(function (send, mac) {
   if (typeof send !== "function") return;
   const STEP = 24;
-  let down = false, lx = 0, ly = 0, dirs = "", suppress = false;
-  addEventListener("mousedown", (e) => {
-    if (e.button !== 2) return;
-    down = true; dirs = ""; lx = e.screenX; ly = e.screenY;
+  // button: なぞっている押しボタン(2=右、0=⌃+左)。-1 ならなぞっていない
+  let button = -1, lx = 0, ly = 0, dirs = "", suppress = false;
+  const ctrlLeft = (e) => mac && e.button === 0 && e.ctrlKey && !e.metaKey && !e.altKey;
+  // 押す・動かす・離すは、ポインターの出来事で読む。Mac の ⌃+左ボタンでは、離したときの mouseup が
+  // ページに届かず、pointerup だけが届く(12/09 確かめた)
+  addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "mouse") return;
+    if (e.button === 2 && !mac) {
+      button = 2;
+    } else if (ctrlLeft(e)) {
+      button = 0;
+    } else {
+      return;
+    }
+    dirs = ""; lx = e.screenX; ly = e.screenY;
   }, true);
-  addEventListener("mousemove", (e) => {
-    if (!down) return;
-    if ((e.buttons & 2) === 0) { down = false; return; }
+  // ⌃+左ボタンで押したときは、文字の選択・リンクのドラッグを始めない
+  addEventListener("mousedown", (e) => {
+    if (ctrlLeft(e)) e.preventDefault();
+  }, true);
+  addEventListener("pointermove", (e) => {
+    if (button < 0) return;
+    if ((e.buttons & (button === 2 ? 2 : 1)) === 0) { button = -1; return; }
     const dx = e.screenX - lx, dy = e.screenY - ly;
     if (Math.abs(dx) < STEP && Math.abs(dy) < STEP) return;
     const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "R" : "L") : (dy > 0 ? "D" : "U");
     if (dirs[dirs.length - 1] !== d) dirs += d;
     lx = e.screenX; ly = e.screenY;
   }, true);
-  addEventListener("mouseup", (e) => {
-    if (e.button !== 2 || !down) return;
-    down = false;
-    if (dirs) { suppress = true; send(dirs); }
+  addEventListener("pointerup", (e) => {
+    if (button < 0 || e.button !== button) return;
+    const left = button === 0;
+    button = -1;
+    if (dirs) {
+      if (!left) suppress = true;
+      send(dirs);
+    }
+  }, true);
+  addEventListener("click", (e) => {
+    if (ctrlLeft(e) && dirs) { e.preventDefault(); e.stopImmediatePropagation(); dirs = ""; }
   }, true);
   addEventListener("contextmenu", (e) => {
+    // Mac の ⌃+クリックのメニューは、なぞるために出さない(2本指のクリックのメニューは出す)
+    if (mac && e.ctrlKey && e.button === 0) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (!suppress) return;
     suppress = false;
     e.preventDefault();
     e.stopImmediatePropagation();
   }, true);
-})(globalThis.__noctaSend);
+})(globalThis.__noctaSend, __MAC__);
 delete globalThis.__noctaSend;
 "#;
 
@@ -73,7 +108,8 @@ wrap_render_process_handler! {
             };
             global.set_value_bykey(Some(&name), Some(&mut function), V8Propertyattribute::default());
 
-            let code = CefString::from(GESTURE_SCRIPT);
+            let script = GESTURE_SCRIPT.replace("__MAC__", if cfg!(target_os = "macos") { "true" } else { "false" });
+            let code = CefString::from(script.as_str());
             let mut retval = None;
             let mut exception = None;
             context.eval(Some(&code), None, 0, Some(&mut retval), Some(&mut exception));

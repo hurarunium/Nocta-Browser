@@ -11,7 +11,7 @@ import { icon } from "../common/icons";
 import { onState, report, send } from "../common/ipc";
 import { esc, installFaviconFallback } from "../common/site";
 import { applyTheme } from "../common/theme";
-import type { AppState, HomeInfo, Theme, WorkspaceState } from "../common/types";
+import type { AppState, GestureAction, HomeInfo, WorkspaceState } from "../common/types";
 import { applyHomePicture, loadHomeInfo, renderHome, updateHomeClock } from "./home";
 
 const screenEl = document.getElementById("screen")!;
@@ -19,7 +19,27 @@ const screenEl = document.getElementById("screen")!;
 let state: AppState | null = null;
 
 // ---- 設定 ----
-// Phase 3 は配色と情報だけ。ほかの項目は、それぞれの Phase で足す
+// 完成図の設定を移したもの(P-18)。値は裏側の settings.rs が持ち、変えたら settings?key=&value= で送る
+
+/** ジェスチャーに選べること(裏側の settings.rs の ACTIONS と同じ並び) */
+const ACTION_LABELS: [GestureAction, string][] = [
+  ["closeTab", "タブを閉じる"],
+  ["back", "戻る"],
+  ["forward", "進む"],
+  ["newTab", "新しいタブ"],
+  ["reload", "再読み込み"],
+  ["home", "ホームを開く"],
+  ["nextWorkspace", "次のワークスペース"],
+  ["none", "何もしない"],
+];
+
+/** なぞる向きの並び(裏側の settings.rs の GESTURES と同じ) */
+const GESTURE_ORDER = ["DR", "L", "R", "D", "UD"];
+
+const ARROWS: Record<string, string> = { U: "↑", D: "↓", L: "←", R: "→" };
+
+/** 設定画面で、絵の写しに失敗したときの知らせ(次に描くときに出す) */
+let pictureError = "";
 
 function radio(name: string, current: string, options: [string, string][]): string {
   return `<div class="choices">${options
@@ -32,6 +52,24 @@ function radio(name: string, current: string, options: [string, string][]): stri
 }
 
 function renderSettings(s: AppState): string {
+  const set = s.settings;
+  const hasPicture = homeInfo?.picture != null;
+  // 並びは完成図と同じ(裏側の settings.rs の GESTURES)
+  const gestures = GESTURE_ORDER.filter((dirs) => dirs in set.gestures)
+    .map((dirs) => [dirs, set.gestures[dirs]] as const)
+    .map(
+      ([dirs, action]) => `<div class="gesture-row">
+        <span class="gesture-arrows">${[...dirs].map((d) => ARROWS[d] ?? d).join("")}</span>
+        <select data-gesture="${esc(dirs)}" aria-label="${esc(dirs)} のジェスチャー">${ACTION_LABELS.map(
+          ([a, label]) => `<option value="${a}" ${a === action ? "selected" : ""}>${label}</option>`,
+        ).join("")}</select>
+      </div>`,
+    )
+    .join("");
+  const gestureNote =
+    s.os === "mac"
+      ? "⌃(control)を押しながら、ページの上をなぞります(トラックパッドでもマウスでも同じです)。"
+      : "右ボタンを押したまま、ページの上をなぞります。";
   return `<div class="settings">
     <h1>設定</h1>
     <p class="lead">もとからある動きを、どうするかだけを選びます。</p>
@@ -41,6 +79,45 @@ function renderSettings(s: AppState): string {
         ["system", "システムに合わせる"],
         ["dark", "暗い"],
         ["light", "明るい"],
+      ])}</div>
+      <div class="setting"><p>ホームの背景</p>${radio("home_background", set.home_background, [
+        ["scene", "時間で変わる情景"],
+        ["picture", "自分の絵"],
+      ])}
+        <label class="picture-pick">
+          <input type="file" accept="image/png,image/jpeg,image/webp" data-home-picture />
+          <span>${hasPicture ? "絵を選び直す" : "絵を選ぶ"}</span>
+        </label>
+        ${hasPicture ? `<button type="button" class="link-button" data-action="clear-home-picture">絵を外す</button>` : ""}
+        ${pictureError ? `<p class="note error">${esc(pictureError)}</p>` : ""}
+      </div>
+    </section>
+    <section>
+      <h2>タブ</h2>
+      <div class="setting"><p>タブを閉じたあとに移る先</p>${radio("after_close", set.after_close, [
+        ["recent", "直前に見ていたタブ"],
+        ["left", "上のタブ"],
+        ["right", "下のタブ"],
+      ])}</div>
+      <div class="setting"><p>新しいタブで開くもの</p>${radio("new_tab", set.new_tab, [
+        ["home", "ホーム"],
+        ["blank", "空白のページ"],
+      ])}</div>
+      <div class="setting"><p>起動したとき</p>${radio("startup", set.startup, [
+        ["restore", "前回のタブを開く"],
+        ["home", "ホームを開く(前回のタブも残します)"],
+      ])}</div>
+    </section>
+    <section>
+      <h2>ジェスチャー</h2>
+      <p class="note">${gestureNote}</p>
+      <div class="gestures">${gestures}</div>
+    </section>
+    <section>
+      <h2>ページからの許可</h2>
+      <div class="setting"><p>カメラ・マイク・通知・位置情報</p>${radio("permissions", set.permissions, [
+        ["ask", "毎回たずねる"],
+        ["deny", "すべて断る"],
       ])}</div>
     </section>
     <section class="info">
@@ -123,10 +200,8 @@ let homeInfo: HomeInfo | null = null;
 /** いまホームを出しているか(出し始めたときに、中身を読み直すため) */
 let homeShown = false;
 
-function showHome(shown: boolean): void {
-  if (shown === homeShown) return;
-  homeShown = shown;
-  if (!shown) return;
+/** ホームの中身を読み直し、描き直す(ホーム・設定を出したとき、絵を変えたとき) */
+function reloadHomeInfo(): void {
   loadHomeInfo()
     .then((info) => {
       homeInfo = info;
@@ -134,6 +209,16 @@ function showHome(shown: boolean): void {
       render();
     })
     .catch((e) => console.error(e));
+}
+
+/** 出しているもの(ホーム・設定・ほか)。ホームか設定を出し始めたときに、中身を読み直す */
+let shownKind = "";
+
+function showKind(kind: string): void {
+  if (kind === shownKind) return;
+  shownKind = kind;
+  homeShown = kind === "home";
+  if (kind === "home" || kind === "settings") reloadHomeInfo();
 }
 
 // 時計を進める(ホームを出している間だけ。描き直さずに書き換える)
@@ -159,14 +244,14 @@ function render(): void {
     key = `workspaces:${JSON.stringify(s.workspaces)}:${s.activeWorkspaceId}:${editingId}:${confirmDeleteId}`;
     html = renderWorkspaces(s);
   } else if (tab?.view === "settings") {
-    key = `settings:${s.theme}`;
+    key = `settings:${s.theme}:${JSON.stringify(s.settings)}:${s.os}:${homeInfo?.picture}:${pictureError}`;
     html = renderSettings(s);
   } else if (tab?.view === "home") {
     // 世界観の中身・ワークスペース・よく見るページが変わったら描き直す(時計は updateHomeClock で進める)
     key = `home:${JSON.stringify([s.workspaces, s.activeWorkspaceId, s.bookmarks.slice(0, 6), homeInfo])}`;
     html = renderHome(s, homeInfo);
   }
-  showHome(key.startsWith("home:"));
+  showKind(key.split(":")[0]);
   if (key === renderedKey) return;
   renderedKey = key;
   // 入力欄(ワークスペースの名前・ホームの検索)に打っている途中なら、打った文字と選択を、描き直したあとに戻す
@@ -275,6 +360,13 @@ document.addEventListener("click", (e) => {
       knownIds = new Set(state?.workspaces.map((w) => w.id) ?? []);
       report(send("workspace/new"));
       break;
+    case "clear-home-picture":
+      pictureError = "";
+      send("home/picture/clear")
+        .then(() => send("settings", { key: "home_background", value: "scene" }))
+        .catch((e) => console.error(e))
+        .finally(reloadHomeInfo);
+      break;
   }
 });
 
@@ -332,11 +424,30 @@ document.addEventListener("submit", (e) => {
 installFaviconFallback(screenEl);
 
 document.addEventListener("change", (e) => {
-  const el = e.target as HTMLInputElement;
-  if (el.dataset.setting === "theme") {
-    report(send("settings", { key: "theme", value: el.value as Theme }));
+  const el = e.target as HTMLInputElement | HTMLSelectElement;
+  if (el.dataset.setting) {
+    report(send("settings", { key: el.dataset.setting, value: el.value }));
+  } else if (el.dataset.gesture) {
+    report(send("settings", { key: `gesture.${el.dataset.gesture}`, value: el.value }));
+  } else if (el instanceof HTMLInputElement && "homePicture" in el.dataset) {
+    const file = el.files?.[0];
+    el.value = "";
+    if (file) void uploadPicture(file);
   }
 });
+
+/** 選んだ絵を裏側へ送り、ホームの背景を「自分の絵」にする */
+async function uploadPicture(file: File): Promise<void> {
+  try {
+    const res = await fetch("app://ui/ipc/home/picture", { method: "POST", body: await file.arrayBuffer() });
+    if (!res.ok) throw new Error(await res.text());
+    pictureError = "";
+    await send("settings", { key: "home_background", value: "picture" });
+  } catch (e) {
+    pictureError = e instanceof Error && e.message ? e.message : "絵を写せませんでした";
+  }
+  reloadHomeInfo();
+}
 
 // 画面では、入力欄のほかは右クリックのメニューを出さない(裏側でも止めている)
 document.addEventListener("contextmenu", (e) => {

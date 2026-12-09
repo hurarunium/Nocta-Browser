@@ -1,15 +1,16 @@
 // メニュー(親の窓の子の、小さな別の窓に出す画面)のスクリプト。
 // 裏側から状態を受け取り、開いている部品を1つだけ描いて、その大きさを測って裏側へ送る。
 // 裏側は、その大きさでメニューの窓を見せ、焦点を移す。外を押すと焦点が外れるので閉じる(関門3)。
-// 部品は4つ: ロゴのメニュー(menu)、タブの右クリックのメニュー(tabMenu)、ブックマークと履歴の一覧(bookmarks・history)。
+// 部品: ロゴのメニュー(menu)、タブの右クリックのメニュー(tabMenu)、ブックマークと履歴の一覧(bookmarks・history)、
+// 倍率(zoom。上の帯の虫眼鏡から)、ページからの許可を尋ねる部品(permission。裏側が開く)。
 
 import "../common/base.css";
 import "./menu.css";
 import { icon, type IconName } from "../common/icons";
 import { onState, report, send } from "../common/ipc";
-import { esc, faviconImg, installFaviconFallback } from "../common/site";
+import { esc, faviconImg, hostOf, installFaviconFallback } from "../common/site";
 import { applyTheme } from "../common/theme";
-import type { AppState, HistoryEntry } from "../common/types";
+import type { AppState, HistoryEntry, TabState } from "../common/types";
 
 const rootEl = document.getElementById("root")!;
 
@@ -18,6 +19,20 @@ let open = false;
 
 function item(name: IconName, command: string, label: string, disabled = false): string {
   return `<button type="button" class="menu-item" role="menuitem" data-command="${command}" ${disabled ? "disabled" : ""}>${icon(name)}<span>${label}</span></button>`;
+}
+
+/** いまのタブ(Webのページのときだけ。倍率の行・開発者ツールに使う) */
+function webTab(state: AppState): TabState | undefined {
+  const tab = state.tabs.find((t) => t.id === state.activeTabId);
+  return !state.screen && tab?.view === "web" ? tab : undefined;
+}
+
+/** 倍率の − 倍率 + の並び。押してもメニューを閉じない(Chrome と同じ) */
+function zoomButtons(zoom: number, disabled: boolean): string {
+  const off = disabled ? "disabled" : "";
+  return `<button type="button" class="zoom-btn" data-command="zoom-out" title="縮小" aria-label="縮小" ${off}>−</button>
+    <button type="button" class="zoom-value" data-command="zoom-reset" title="100% に戻す" ${off}>${zoom}%</button>
+    <button type="button" class="zoom-btn" data-command="zoom-in" title="拡大" aria-label="拡大" ${off}>+</button>`;
 }
 
 /** ロゴのメニュー。ワークスペースは目立たせないため、先頭に今の色の点と名前を1行だけ置く(完成図と同じ) */
@@ -35,6 +50,9 @@ function renderMenu(state: AppState): string {
     ${item("bookmark", "bookmarks", "ブックマーク")}
     ${item("clock", "history", "履歴")}
     ${item("settings", "settings", "設定")}
+    <div class="menu-sep"></div>
+    <div class="menu-zoom"><span>拡大・縮小</span>${zoomButtons(webTab(state)?.zoom ?? 100, !webTab(state))}</div>
+    <button type="button" class="menu-item" role="menuitem" data-command="devtools" ${webTab(state) ? "" : "disabled"}>${icon("code")}<span>開発者ツール</span><kbd>F12</kbd></button>
     <div class="menu-sep"></div>
     ${item("power", "quit", "終了")}
   </div>`;
@@ -57,6 +75,32 @@ function renderTabMenu(state: AppState, tabId: number): string {
     ${item("star", "tab-bookmark", bookmarked ? "ブックマークから外す" : "ブックマークに入れる", !isWeb)}
     <div class="menu-sep"></div>
     ${item("close", "tab-close", "タブを閉じる")}
+  </div>`;
+}
+
+// ---- 倍率の部品(上の帯の虫眼鏡から) ----
+
+function renderZoom(state: AppState): string {
+  const tab = webTab(state);
+  if (!tab) return "";
+  return `<div class="popover zoom-pop" role="dialog" aria-label="拡大・縮小">
+    <p class="zoom-where">${esc(hostOf(tab.url))}</p>
+    <div class="zoom-row">${zoomButtons(tab.zoom, false)}</div>
+  </div>`;
+}
+
+// ---- ページからの許可を尋ねる部品 ----
+
+function renderPermission(state: AppState): string {
+  const p = state.permission;
+  if (!p) return "";
+  return `<div class="popover permission-pop" role="alertdialog" aria-label="許可のお願い">
+    <p class="permission-site">${esc(hostOf(p.origin) || p.origin)}</p>
+    <p class="permission-ask">${esc(p.kinds.join("・"))}を使おうとしています。</p>
+    <div class="permission-actions">
+      <button type="button" class="pop-btn" data-command="permission-deny">許可しない</button>
+      <button type="button" class="pop-btn primary" data-command="permission-allow">許可する</button>
+    </div>
   </div>`;
 }
 
@@ -127,7 +171,11 @@ function render(state: AppState): void {
           ? renderBookmarks(state)
           : popover?.kind === "history"
             ? renderHistory(state)
-            : "";
+            : popover?.kind === "zoom"
+              ? renderZoom(state)
+              : popover?.kind === "permission"
+                ? renderPermission(state)
+                : "";
   if (!html) {
     rootEl.innerHTML = "";
     renderedHtml = "";
@@ -182,6 +230,8 @@ function commandFor(command: string, tabId: number, el: HTMLElement): Promise<Re
       return send("tab/new");
     case "settings":
       return send("view", { name: "settings" });
+    case "devtools":
+      return send("devtools");
     case "quit":
       return send("window", { op: "close" });
     case "split":
@@ -210,6 +260,17 @@ document.addEventListener("click", (e) => {
       return;
     case "history-delete":
       report(send("history/delete", { id: Number(el.dataset.id) }));
+      return;
+    case "zoom-in":
+    case "zoom-out":
+    case "zoom-reset":
+      report(send("zoom", { op: command.slice(5) }));
+      return;
+    // 許可の答えは、裏側が部品を閉じる
+    case "permission-allow":
+    case "permission-deny":
+      open = false;
+      report(send("permission", { allow: command === "permission-allow" ? 1 : 0 }));
       return;
     case "history-clear":
       if (confirmClear) {

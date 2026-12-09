@@ -6,7 +6,8 @@
 //! - ワークスペースを切り替えたら、開いていないワークスペースのタブのブラウザを閉じ、眠らせる(P-14)
 //! - 起動したときは、表示するタブだけを作り、ほかは眠った形で並べる
 
-use super::state::{self, CLOSED_TABS_MAX, ClosedTab, Model, Screen, Tab, WORKSPACE_COLORS, Workspace};
+use super::settings;
+use super::state::{self, CLOSED_TABS_MAX, ClosedTab, Model, Screen, Tab, TabView, WORKSPACE_COLORS, Workspace};
 use super::store::Session;
 use super::window;
 use cef::ImplBrowser;
@@ -63,6 +64,19 @@ pub fn restore(session: Option<Session>) {
             ids.push(id);
         }
         m.active_workspace = ids[session.active_workspace.min(ids.len() - 1)];
+        // 設定「起動したとき: ホームを開く」: 前回のタブは眠らせたまま残し、ホームのタブを1つ足して選ぶ
+        if settings::get("startup") == "home" {
+            let tab_id = m.alloc_tab_id();
+            let mut tab = Tab::new(tab_id, NEW_TAB_URL);
+            tab.view = TabView::Home;
+            m.tabs.push(tab);
+            if let Some(w) = m.workspace_mut() {
+                let at = w.tabs.iter().position(|t| *t == w.active_tab).map_or(w.tabs.len(), |i| i + 1);
+                w.tabs.insert(at, tab_id);
+                w.active_tab = tab_id;
+                w.recent = vec![tab_id];
+            }
+        }
         wake_active(m);
     });
 }
@@ -189,7 +203,7 @@ pub fn open_new() {
     }
 }
 
-/// タブを閉じる。閉じたら、直前に見ていたタブへ移る。最後の1つなら、新しいタブを残す
+/// タブを閉じる。閉じたら、設定の移り先(直前に見ていたタブ・左・右)へ移る。最後の1つなら、新しいタブを残す
 pub fn close(id: u32) {
     let closed = state::with_model(|m| {
         let w_id = m.workspace_of(id)?.id;
@@ -202,7 +216,14 @@ pub fn close(id: u32) {
             w.split = None;
         }
         let was_active = w.active_tab == id;
-        let next = w.recent.last().copied().or_else(|| w.tabs.get(index.min(w.tabs.len().saturating_sub(1))).copied());
+        // 左(上)・右(下)は、閉じたタブの隣。端なら、残った側
+        let left = index.checked_sub(1).and_then(|i| w.tabs.get(i)).copied();
+        let right = w.tabs.get(index).copied();
+        let next = match settings::get("after_close").as_str() {
+            "left" => left.or(right),
+            "right" => right.or(left),
+            _ => w.recent.last().copied().or(right).or(left),
+        };
         m.tabs.retain(|t| t.id != id);
         if tab.url != NEW_TAB_URL {
             m.closed.push_front(ClosedTab {
@@ -238,6 +259,7 @@ pub fn close(id: u32) {
         Some(was_active)
     });
     let Some(was_active) = closed else { return };
+    super::permissions::on_tab_closed(id);
     window::close_page(id);
     if was_active {
         apply_and_focus();
@@ -372,6 +394,18 @@ pub fn switch_workspace(id: u32) {
         window::close_page(tab);
     }
     apply_and_focus();
+}
+
+/// 次のワークスペースへ切り替える(最後なら最初へ。ジェスチャーから)
+pub fn next_workspace() {
+    let next = state::with_model(|m| {
+        let at = m.workspaces.iter().position(|w| w.id == m.active_workspace)?;
+        let next = &m.workspaces[(at + 1) % m.workspaces.len()];
+        (next.id != m.active_workspace).then_some(next.id)
+    });
+    if let Some(next) = next {
+        switch_workspace(next);
+    }
 }
 
 /// ワークスペースを作る(切り替えはしない。ワークスペースの画面で、名前を付けてから選ぶ)

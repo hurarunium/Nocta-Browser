@@ -12,10 +12,13 @@ pub mod home;
 pub mod inject;
 pub mod keyboard;
 pub mod navigation;
+pub mod permissions;
 pub mod scheme;
+pub mod settings;
 pub mod state;
 pub mod store;
 pub mod tabs;
+pub mod tools;
 pub mod ui_thread;
 pub mod window;
 
@@ -85,6 +88,7 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     // 保存していた設定・ワークスペース・タブを読み込む(窓は、メッセージループの中で、この値から作る)
     let loaded = store::open(&root);
     state::apply_settings(&loaded.settings);
+    settings::restore(&loaded.settings);
     bookmarks::restore(loaded.bookmarks);
     history::restore(loaded.history, loaded.last_history_id);
     tabs::restore(loaded.session);

@@ -9,6 +9,7 @@
 use super::navigation;
 use super::state;
 use super::tabs;
+use super::tools::{self, ZoomKind};
 use super::window;
 use cef::*;
 
@@ -54,12 +55,6 @@ enum Command {
     ToggleFullscreen,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ZoomKind {
-    In,
-    Out,
-    Reset,
-}
 
 /// 押されたキーから、することを決める。当てはまらなければ None(ページへそのまま渡す)
 fn command_for(event: &KeyEvent) -> Option<Command> {
@@ -116,40 +111,6 @@ fn command_for(event: &KeyEvent) -> Option<Command> {
     }
 }
 
-/// 開発者ツールを開く・閉じる。どのブラウザでも、押されたほうのブラウザに開く
-/// (殻・浮きに開けるのは、画面の開発のため。普段使いの版で閉じるかは、あとで決める)
-fn toggle_dev_tools(browser: &Browser) {
-    let Some(host) = browser.host() else { return };
-    if host.has_dev_tools() != 0 {
-        host.close_dev_tools();
-        return;
-    }
-    // 開発者ツールのブラウザには、出来事を受け取らない別のクライアントを渡す。
-    // ページ用のクライアントを渡すと、開発者ツールを閉じたときに「ページが閉じた」と数えてしまうため
-    let mut client = DevToolsClient::new();
-    host.show_dev_tools(
-        Some(&WindowInfo::default()),
-        Some(&mut client),
-        Some(&BrowserSettings::default()),
-        None,
-    );
-}
-
-/// 拡大・縮小は、どのブラウザでキーを押しても、いまのタブのページ用のブラウザに効かせる
-fn zoom_page(kind: ZoomKind) {
-    let Some(host) = state::page_browser().and_then(|page| page.host()) else {
-        return;
-    };
-    let command = match kind {
-        ZoomKind::In => ZoomCommand::IN,
-        ZoomKind::Out => ZoomCommand::OUT,
-        ZoomKind::Reset => ZoomCommand::RESET,
-    };
-    if host.can_zoom(command) != 0 {
-        host.zoom(command);
-    }
-}
-
 /// 押されたキーを扱う。扱ったら true(ページへは渡さない)
 fn handle(browser: Option<&mut Browser>, event: Option<&KeyEvent>) -> bool {
     let (Some(browser), Some(event)) = (browser, event) else {
@@ -157,11 +118,11 @@ fn handle(browser: Option<&mut Browser>, event: Option<&KeyEvent>) -> bool {
     };
     match command_for(event) {
         Some(Command::ToggleDevTools) => {
-            toggle_dev_tools(browser);
+            tools::toggle_dev_tools(browser);
             true
         }
         Some(Command::Zoom(kind)) => {
-            zoom_page(kind);
+            tools::zoom_page(kind, true);
             true
         }
         Some(command) => {
@@ -218,11 +179,4 @@ wrap_keyboard_handler! {
             handle(browser, event) as _
         }
     }
-}
-
-// 開発者ツールのブラウザ用。何も受け取らない
-wrap_client! {
-    struct DevToolsClient;
-
-    impl Client {}
 }

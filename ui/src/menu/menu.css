@@ -62,6 +62,121 @@ body {
   background: none;
 }
 
+/* メニューの拡大・縮小の行と、倍率の部品の − 倍率 + */
+.menu-zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 10px;
+  color: var(--text);
+}
+
+.menu-zoom span {
+  flex: 1;
+}
+
+.zoom-btn,
+.zoom-value {
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.zoom-btn {
+  width: 28px;
+  font-size: 15px;
+}
+
+.zoom-value {
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-btn:hover:not(:disabled),
+.zoom-value:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.zoom-btn:disabled,
+.zoom-value:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.menu-item kbd {
+  margin-left: auto;
+  color: var(--faint);
+  font: 11px ui-monospace, monospace;
+}
+
+.zoom-pop {
+  width: 220px;
+  padding: 10px 12px;
+}
+
+.zoom-where {
+  margin: 0 0 6px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.zoom-row .zoom-value {
+  flex: 1;
+  color: var(--text);
+  font-size: 15px;
+}
+
+/* ページからの許可を尋ねる部品 */
+.permission-pop {
+  width: 300px;
+  padding: 14px 16px 12px;
+}
+
+.permission-site {
+  margin: 0 0 4px;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.permission-ask {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+
+.permission-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.pop-btn {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+}
+
+.pop-btn:hover {
+  background: var(--surface-2);
+}
+
+.pop-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+
 /* タブの右クリックのメニュー */
 .tab-menu {
   width: 230px;

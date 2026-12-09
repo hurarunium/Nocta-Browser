@@ -410,6 +410,10 @@ pub fn size_popover(width: i32, height: i32) {
 /// メニューの窓を閉じる
 pub fn close_popover() {
     let Some(popover) = state::popover() else { return };
+    // 許可を尋ねる部品を、選ばずに閉じたら、許可しない
+    if popover.kind == PopoverKind::Permission {
+        super::permissions::on_popover_closed();
+    }
     let (window, menu) = UI.with_borrow_mut(|ui| {
         ui.popover_closed = Some((popover.kind, Instant::now()));
         (ui.window.clone(), ui.menu_window.clone())

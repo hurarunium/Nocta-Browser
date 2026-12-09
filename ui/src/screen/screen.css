@@ -88,6 +88,85 @@ body {
   outline-offset: 2px;
 }
 
+/* ホームの絵を選ぶ・外す(完成図と同じ) */
+.picture-pick {
+  display: inline-block;
+  position: relative;
+  margin-top: 8px;
+}
+
+.picture-pick input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.picture-pick span {
+  display: inline-block;
+  padding: 5px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.picture-pick span:hover,
+.picture-pick input:focus-visible + span {
+  color: var(--text);
+}
+
+.link-button {
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.note {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.note.error {
+  margin: 8px 0 0;
+  color: #e5737a;
+}
+
+/* ジェスチャーの割り当て */
+.gestures {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gesture-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.gesture-arrows {
+  width: 64px;
+  color: var(--accent);
+  font-size: 16px;
+  letter-spacing: 0.1em;
+}
+
+.gesture-row select {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
 .info dl {
   display: grid;
   grid-template-columns: max-content 1fr;

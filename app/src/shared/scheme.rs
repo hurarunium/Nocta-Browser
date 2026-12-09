@@ -8,8 +8,11 @@ use super::bookmarks;
 use super::history;
 use super::home;
 use super::navigation;
+use super::permissions;
+use super::settings;
 use super::state::{self, PopoverKind, Screen, TabView, Theme};
 use super::tabs;
+use super::tools::{self, ZoomKind};
 use super::ui_thread;
 use super::window;
 use cef::*;
@@ -149,7 +152,13 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
                     };
                     state::set_theme(theme);
                 }
-                _ => return Reply::error(400, "知らない設定です"),
+                // ほかは settings.rs の項目(選べない値は断る)
+                other => {
+                    if !settings::set(other, &value) {
+                        return Reply::error(400, "設定のキーか値が違います");
+                    }
+                    state::broadcast();
+                }
             }
         }
         // メニューの窓に部品を開く(x・y は、窓の中の座標。上の帯は窓の左上にあるので、上の帯の座標と同じ)
@@ -223,6 +232,22 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
             ui_thread::post(move || history::delete(entry));
         }
         "history/clear" => ui_thread::post(history::clear),
+        // ---- 拡大・縮小(P-19)・開発者ツール(P-20)・許可(P-18) ----
+        "zoom" => {
+            let Some(kind) = query_value(query, "op").as_deref().and_then(ZoomKind::parse) else {
+                return Reply::error(400, "op が違います");
+            };
+            ui_thread::post(move || tools::zoom_page(kind, false));
+        }
+        "devtools" => ui_thread::post(|| {
+            window::close_popover();
+            tools::toggle_page_dev_tools();
+        }),
+        "permission" => {
+            let allow = query_value(query, "allow").as_deref() == Some("1");
+            ui_thread::post(move || permissions::answer(allow));
+        }
+        "home/picture/clear" => home::clear_picture(),
         // ホームの世界観の中身(home/ から、そのつど読む)
         "home" => return Reply::json(home::info_json()),
         // ---- 画面分割(P-15) ----
@@ -279,8 +304,28 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
     Reply::json("{}".to_string())
 }
 
-/// app://ui/... のURLから、返す中身を決める
-fn route(url: &str) -> Reply {
+/// 依頼の本文(POST)のバイト。無ければ空
+fn body_of(request: &Request) -> Vec<u8> {
+    let Some(post) = request.post_data() else { return Vec::new() };
+    // 受け取る数は、渡す Vec の長さで決まるので、数だけ空の場所を用意する
+    let mut elements = vec![None; post.element_count()];
+    post.elements(Some(&mut elements));
+    let mut body = Vec::new();
+    for element in elements.into_iter().flatten() {
+        let size = element.bytes_count();
+        if size == 0 {
+            continue;
+        }
+        let start = body.len();
+        body.resize(start + size, 0);
+        let read = element.bytes(size, body[start..].as_mut_ptr());
+        body.truncate(start + read);
+    }
+    body
+}
+
+/// app://ui/... のURLから、返す中身を決める。body は依頼の本文(POST のときだけ)
+fn route(url: &str, body: Option<Vec<u8>>) -> Reply {
     let prefix = format!("{SCHEME}://{UI_HOST}/");
     let Some(rest) = url.strip_prefix(&prefix) else {
         return Reply::error(404, "見つかりません");
@@ -288,6 +333,13 @@ fn route(url: &str) -> Reply {
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let path = path.split('#').next().unwrap_or("");
 
+    // 設定画面で選んだ、ホームの自分の絵(本文が絵のバイト)
+    if path == "ipc/home/picture" {
+        return match home::save_picture(&body.unwrap_or_default()) {
+            Ok(()) => Reply::json("{}".to_string()),
+            Err(message) => Reply::error(400, message),
+        };
+    }
     if let Some(command) = path.strip_prefix("ipc/") {
         return handle_ipc(command, query);
     }
@@ -317,8 +369,10 @@ wrap_scheme_handler_factory! {
             _scheme_name: Option<&CefString>,
             request: Option<&mut Request>,
         ) -> Option<ResourceHandler> {
-            let url = CefString::from(&request?.url()).to_string();
-            let reply = route(&url);
+            let request = request?;
+            let url = CefString::from(&request.url()).to_string();
+            let post = CefString::from(&request.method()).to_string() == "POST";
+            let reply = route(&url, post.then(|| body_of(request)));
             Some(UiResourceHandler::new(
                 Arc::new(reply.body),
                 reply.mime,

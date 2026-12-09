@@ -39,6 +39,7 @@ toolbarEl.innerHTML = `
   </div>
   <form class="address" autocomplete="off">
     <input name="q" placeholder="検索するか、URLを入力" spellcheck="false" aria-label="アドレスバー" />
+    <button type="button" class="addr-btn zoom-chip" data-action="zoom" hidden></button>
     <button type="button" class="addr-btn star" data-action="bookmark" title="ブックマークに入れる"
       aria-label="ブックマークに入れる" aria-pressed="false" hidden>${icon("star")}</button>
     <span class="gesture-bubble" aria-live="polite"></span>
@@ -64,6 +65,7 @@ const formEl = toolbarEl.querySelector<HTMLFormElement>(".address")!;
 const inputEl = formEl.querySelector<HTMLInputElement>("input")!;
 const bubbleEl = formEl.querySelector<HTMLElement>(".gesture-bubble")!;
 const starEl = formEl.querySelector<HTMLButtonElement>(".star")!;
+const zoomEl = formEl.querySelector<HTMLButtonElement>(".zoom-chip")!;
 const progressEl = toolbarEl.querySelector<HTMLElement>(".progress")!;
 const maximizeEl = toolbarEl.querySelector<HTMLButtonElement>(".win-btn.maximize");
 
@@ -100,6 +102,17 @@ function render(): void {
   starEl.title = bookmarked ? "ブックマークから外す" : "ブックマークに入れる";
   starEl.setAttribute("aria-label", starEl.title);
   starEl.setAttribute("aria-pressed", String(bookmarked));
+  // 倍率が100%でないときだけ、虫眼鏡と倍率を出す(押すと倍率の部品。P-19)
+  const zoomed = !!tab && tab.view === "web" && tab.zoom !== 100;
+  zoomEl.hidden = !zoomed;
+  if (zoomed) {
+    const label = `${tab!.zoom}%`;
+    const html = `${icon(tab!.zoom > 100 ? "zoomIn" : "zoomOut")}<span>${label}</span>`;
+    if (zoomEl.innerHTML !== html) zoomEl.innerHTML = html;
+    zoomEl.title = `拡大・縮小 ${label}`;
+    zoomEl.setAttribute("aria-label", zoomEl.title);
+  }
+  zoomEl.classList.toggle("on", state.popover?.kind === "zoom");
   // 打っている途中(この帯に焦点があり、同じタブのまま)でなければ、いまのURLを出す。
   // 焦点がページや左の帯へ移っても、この帯の中では URL欄が選ばれたまま残るので、hasFocus も見る
   const tabId = tab?.id ?? null;
@@ -144,6 +157,12 @@ document.addEventListener("click", (e) => {
     case "bookmark":
       report(send("bookmark/toggle"));
       break;
+    case "zoom": {
+      // 倍率の部品を、虫眼鏡の真下に開く(右端を虫眼鏡にそろえる幅は、メニューの画面が測る)
+      const r = target.getBoundingClientRect();
+      report(send("popover/open", { kind: "zoom", x: Math.round(r.right - 220), y: Math.round(r.bottom + 6) }));
+      break;
+    }
   }
 });
 

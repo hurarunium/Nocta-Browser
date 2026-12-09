@@ -4,6 +4,8 @@
 
 use super::bookmarks;
 use super::history;
+use super::permissions;
+use super::settings;
 use super::store::{self, SavedTab, SavedWorkspace, Session};
 use super::ui_thread;
 use cef::*;
@@ -105,6 +107,10 @@ pub enum PopoverKind {
     Bookmarks,
     /// 履歴の一覧(P-04)
     History,
+    /// 倍率の部品(上の帯の虫眼鏡から。P-19)
+    Zoom,
+    /// ページからの許可を尋ねる部品(P-18。permissions.rs)
+    Permission,
 }
 
 impl PopoverKind {
@@ -114,6 +120,7 @@ impl PopoverKind {
             "tabMenu" => Some(Self::TabMenu),
             "bookmarks" => Some(Self::Bookmarks),
             "history" => Some(Self::History),
+            "zoom" => Some(Self::Zoom),
             _ => None,
         }
     }
@@ -124,6 +131,8 @@ impl PopoverKind {
             Self::TabMenu => "tabMenu",
             Self::Bookmarks => "bookmarks",
             Self::History => "history",
+            Self::Zoom => "zoom",
+            Self::Permission => "permission",
         }
     }
 }
@@ -160,11 +169,14 @@ pub struct Tab {
     pub documents: u32,
     /// 最後に履歴を記録したときの documents
     pub history_document: u32,
+    /// ページの倍率(百分率。tools.rs)
+    pub zoom: i32,
 }
 
 impl Tab {
-    /// 新しいタブ。空白のページ(NEW_TAB_URL)なら、ホームを出す
+    /// 新しいタブ。空白のページ(NEW_TAB_URL)なら、ホームを出す(設定で「空白のページ」を選んでいれば出さない)
     pub fn new(id: u32, url: &str) -> Self {
+        let home = url == super::tabs::NEW_TAB_URL && settings::new_tab_is_home();
         Self {
             id,
             url: url.to_string(),
@@ -173,12 +185,13 @@ impl Tab {
             loading: false,
             can_go_back: false,
             can_go_forward: false,
-            view: if url == super::tabs::NEW_TAB_URL { TabView::Home } else { TabView::Web },
+            view: if home { TabView::Home } else { TabView::Web },
             asleep: true,
             recorded_url: String::new(),
             history_entry: 0,
             documents: 0,
             history_document: 0,
+            zoom: 100,
         }
     }
 
@@ -210,6 +223,7 @@ impl Tab {
             "canGoForward": self.can_go_forward && web,
             "view": view,
             "asleep": self.asleep,
+            "zoom": self.zoom,
         })
     }
 
@@ -575,6 +589,7 @@ pub fn state_json() -> String {
             "maximized": state.maximized,
             "fullscreen": state.fullscreen,
             "theme": state.theme.name(),
+            "settings": settings::json(),
             "activeTabId": w.map_or(0, |w| w.active_tab),
             "tabs": tabs,
             "split": w.and_then(|w| w.split).map(|(a, b)| json!([a, b])),
@@ -590,6 +605,12 @@ pub fn state_json() -> String {
                 history::json()
             } else {
                 json!([])
+            },
+            // 許可を尋ねる部品の中身(尋ねているときだけ)
+            "permission": if state.popover.is_some_and(|p| p.kind == PopoverKind::Permission) {
+                permissions::json()
+            } else {
+                serde_json::Value::Null
             },
             "sideWidth": state.side_width,
             "version": {

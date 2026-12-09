@@ -4,7 +4,8 @@
 //! - home/picture.(png|jpg|jpeg|webp): 自分の絵
 //!
 //! 画面(screen.html)がホームを出すたびに app://ui/ipc/home で読み直すので、置き換えたら起動し直さなくても出る。
-//! 絵は app://ui/home/picture で返す。home/ が無い・読めないときは、名前・暦・一言を出さない(時計と日付だけ)。
+//! 絵は app://ui/home/picture で返す。設定画面で選んだ絵は save_picture で写し、clear_picture で消す(P-18)。
+//! home/ が無い・読めないときは、名前・暦・一言を出さない(時計と日付だけ)。
 
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -78,6 +79,53 @@ pub fn info_json() -> String {
         Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
     });
     json!({ "pack": read_pack(), "picture": picture }).to_string()
+}
+
+/// 先頭のバイトから、絵の種類(拡張子)を決める。PNG・JPEG・WebP だけ
+fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+/// 設定画面で選んだ絵を、home/picture.<拡張子> に写す。ほかの拡張子の古い絵は消す。
+/// 形が違う・大きすぎるときは、理由を返す(何も書かない)
+pub fn save_picture(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() as u64 > PICTURE_MAX_BYTES {
+        return Err("絵が大きすぎます(20MBまで)");
+    }
+    let ext = picture_kind(bytes).ok_or("PNG・JPEG・WebP の絵を選んでください")?;
+    let dir = home_dir().ok_or("プロフィールのフォルダがありません")?;
+    std::fs::create_dir_all(&dir).map_err(|_| "home/ を作れませんでした")?;
+    // 書きかけの絵を読まないよう、別の名前で書いてから置き換える
+    let target = dir.join(format!("picture.{ext}"));
+    let temp = dir.join(format!("picture.{ext}.part"));
+    std::fs::write(&temp, bytes).map_err(|_| "絵を書けませんでした")?;
+    std::fs::rename(&temp, &target).map_err(|_| "絵を置けませんでした")?;
+    for (name, _) in PICTURES {
+        let path = dir.join(name);
+        if path != target && path.is_file() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    Ok(())
+}
+
+/// 自分の絵を外す(home/ の絵を消す。home.json は残す)
+pub fn clear_picture() {
+    let Some(dir) = home_dir() else { return };
+    for (name, _) in PICTURES {
+        let path = dir.join(name);
+        if path.is_file() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// 絵の中身と種類。無い・大きすぎるときは None

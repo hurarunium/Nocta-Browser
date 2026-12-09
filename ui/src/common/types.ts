@@ -19,6 +19,8 @@ export interface TabState {
   view: TabView;
   /** ブラウザを閉じて、URL・タイトル・ファビコンだけを残しているか(眠らせたタブ) */
   asleep: boolean;
+  /** ページの倍率(百分率) */
+  zoom: number;
 }
 
 /** ワークスペース(一覧に出す分だけ。タブの中身は、いまのワークスペースの分だけ tabs に入る) */
@@ -36,7 +38,7 @@ export interface WorkspaceState {
  * bookmarks・history はブックマークと履歴の一覧
  */
 export interface PopoverState {
-  kind: "menu" | "tabMenu" | "bookmarks" | "history";
+  kind: "menu" | "tabMenu" | "bookmarks" | "history" | "zoom" | "permission";
   tabId: number;
 }
 
@@ -73,6 +75,28 @@ export interface HomeInfo {
   picture: number | null;
 }
 
+/** ジェスチャーに選べること(裏側の settings.rs の ACTIONS) */
+export type GestureAction = "closeTab" | "back" | "forward" | "newTab" | "reload" | "home" | "nextWorkspace" | "none";
+
+/** 設定画面で選べること(裏側の settings.rs。キーは保存の表と同じ。配色は theme に別にある) */
+export interface Settings {
+  after_close: "recent" | "left" | "right";
+  new_tab: "home" | "blank";
+  startup: "restore" | "home";
+  permissions: "ask" | "deny";
+  home_background: "scene" | "picture";
+  /** なぞる向き(DR・L・R・D・UD) → すること */
+  gestures: Record<string, GestureAction>;
+}
+
+/** ページが求めた許可(尋ねる部品に出す中身) */
+export interface PermissionRequest {
+  /** 求めたサイト(https://example.com の形) */
+  origin: string;
+  /** 求めたもの(カメラ・通知など) */
+  kinds: string[];
+}
+
 /** ページの場所いっぱいに出す、タブに属さない画面 */
 export type ScreenName = "workspaces";
 
@@ -82,6 +106,7 @@ export interface AppState {
   /** 全画面か(Mac では、上の帯の左の信号機の空きを消す) */
   fullscreen: boolean;
   theme: Theme;
+  settings: Settings;
   activeTabId: number;
   /** いまのワークスペースのタブ(並び順) */
   tabs: TabState[];
@@ -99,6 +124,8 @@ export interface AppState {
   bookmarks: Bookmark[];
   /** 履歴(新しい順)。履歴の一覧を開いているときだけ入る */
   history: HistoryEntry[];
+  /** 許可を尋ねているときの中身(尋ねる部品を出しているときだけ) */
+  permission: PermissionRequest | null;
   /** 左の帯の幅(CSSのpx) */
   sideWidth: number;
   version: { app: string; cef: string };
