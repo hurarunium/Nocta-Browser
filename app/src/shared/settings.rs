@@ -21,6 +21,10 @@ const CHOICES: &[(&str, &[&str])] = &[
     ("permissions", &["ask", "deny"]),
     // ホームの背景: 時間で変わる情景・自分の絵
     ("home_background", &["scene", "picture"]),
+    // 広告と追跡を止めるか(blocker.rs)
+    ("blocking", &["on", "off"]),
+    // 日本向けの広告の規則(AdGuard Japanese)も使うか
+    ("blocking_japan", &["on", "off"]),
 ];
 
 /// ジェスチャーのなぞる向き(固定の5つ)と、既定のすること

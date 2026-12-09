@@ -160,6 +160,9 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
                     if !settings::set(other, &value) {
                         return Reply::error(400, "設定のキーか値が違います");
                     }
+                    if other.starts_with("blocking") {
+                        blocker::apply_settings();
+                    }
                     state::broadcast();
                 }
             }

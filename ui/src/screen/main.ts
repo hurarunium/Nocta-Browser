@@ -114,6 +114,18 @@ function renderSettings(s: AppState): string {
       <div class="gestures">${gestures}</div>
     </section>
     <section>
+      <h2>広告と追跡</h2>
+      <div class="setting"><p>広告と追跡を止める</p>${radio("blocking", set.blocking, [
+        ["on", "止める"],
+        ["off", "止めない"],
+      ])}</div>
+      <div class="setting"><p>日本向けの広告の規則(AdGuard Japanese)</p>${radio("blocking_japan", set.blocking_japan, [
+        ["on", "使う"],
+        ["off", "使わない"],
+      ])}</div>
+      <p class="note">変えたものは、次に読み込むページから効きます。</p>
+    </section>
+    <section>
       <h2>ページからの許可</h2>
       <div class="setting"><p>カメラ・マイク・通知・位置情報</p>${radio("permissions", set.permissions, [
         ["ask", "毎回たずねる"],

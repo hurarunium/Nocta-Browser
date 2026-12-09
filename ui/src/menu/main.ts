@@ -149,7 +149,9 @@ function renderUpdate(state: AppState): string {
 function renderShield(state: AppState): string {
   const s = state.shield;
   if (!s) return "";
-  const note = s.off
+  const note = s.disabled
+    ? `<p class="note">設定で、広告と追跡を止めていません</p>`
+    : s.off
     ? `<p class="note">このサイトでは止めていません</p>`
     : !s.ready
       ? `<p class="note">規則を読み込んでいます</p>`
@@ -163,7 +165,7 @@ function renderShield(state: AppState): string {
       <div><b>${s.off ? 0 : s.trackers}</b>追跡</div>
     </div>
     ${note}
-    <button type="button" class="pop-btn" data-command="shield-toggle">${s.off ? "このサイトでも止める" : "このサイトでは止めない"}</button>
+    ${s.disabled ? "" : `<button type="button" class="pop-btn" data-command="shield-toggle">${s.off ? "このサイトでも止める" : "このサイトでは止めない"}</button>`}
   </div>`;
 }
 

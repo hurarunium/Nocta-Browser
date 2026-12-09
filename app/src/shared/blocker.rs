@@ -1,7 +1,8 @@
 //! 広告と追跡を止める(P-08・P-13。設計書「広告と追跡」)。
 //!
 //! - ページ用のブラウザの通信を、読み込む前(client.rs の on_before_resource_load)に、ここで判定する。
-//!   EasyList に当たれば広告、EasyPrivacy に当たれば追跡として止め、タブごとに数える
+//!   EasyList・日本向けの規則(AdGuard Japanese)に当たれば広告、EasyPrivacy に当たれば追跡として止め、タブごとに数える
+//! - 設定で、止めること全体と、日本向けの規則を、それぞれ切れる(settings.rs の blocking・blocking_japan)
 //! - 規則は、起動したときと24時間ごとに取り、プロフィールのフォルダの filters/ に置く。
 //!   取れないときは前回のものを、それも無ければビルドに同梱した版(build.rs)を使う
 //! - 止めないサイト(例外)は、ページのホスト名で持ち、SQLite の site_exceptions に保存する
@@ -10,6 +11,7 @@
 //! ロックの順: state.rs は、状態のロックを持ったまま json・tab_json を呼ぶ。ここからは、
 //! 自分のロックを持ったまま state を呼ばない。
 
+use super::settings;
 use super::store;
 use super::ui_thread;
 use adblock::Engine;
@@ -28,30 +30,51 @@ const REFRESH: Duration = Duration::from_secs(24 * 60 * 60);
 /// 盾の部品に出す、止めた先のホスト名の数(タブごと)
 const HOSTS_KEPT: usize = 8;
 
-/// 規則1つ(置く名前・取る先・ビルドに同梱した版)
+/// 規則1つ(置く名前・取る先・ビルドに同梱した版・読み解いた形の控えの名前)
 struct List {
     file: &'static str,
     url: &'static str,
     bundled: &'static str,
+    cache: &'static str,
 }
 
 const ADS: List = List {
     file: "easylist.txt",
     url: "https://easylist.to/easylist/easylist.txt",
     bundled: include_str!(concat!(env!("OUT_DIR"), "/easylist.txt")),
+    cache: "engine-ads.dat",
 };
 
 const TRACKERS: List = List {
     file: "easyprivacy.txt",
     url: "https://easylist.to/easylist/easyprivacy.txt",
     bundled: include_str!(concat!(env!("OUT_DIR"), "/easyprivacy.txt")),
+    cache: "engine-trackers.dat",
 };
 
-/// 読み込んだ規則(広告・追跡)
+/// 日本向けの広告の規則(EasyList は英語圏のサイトが中心で、日本の広告はほとんど止まらない)。
+/// 切り替えてすぐ効くよう、ほかと分けて読み解いておく
+const JAPAN: List = List {
+    file: "adguard-japanese.txt",
+    url: "https://filters.adtidy.org/extension/ublock/filters/7.txt",
+    bundled: include_str!(concat!(env!("OUT_DIR"), "/adguard-japanese.txt")),
+    cache: "engine-japan.dat",
+};
+
+const LISTS: [&List; 3] = [&ADS, &TRACKERS, &JAPAN];
+
+/// 読み込んだ規則(広告・追跡・日本向けの広告)
 struct Engines {
     ads: Engine,
     trackers: Engine,
+    japan: Engine,
 }
+
+/// 止めるか(設定の blocking)。通信ごとに設定のロックを取らないよう、ここに写しておく
+static ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// 日本向けの規則を使うか(設定の blocking_japan)
+static JAPAN_ENABLED: AtomicBool = AtomicBool::new(true);
 
 static ENGINES: RwLock<Option<Arc<Engines>>> = RwLock::new(None);
 
@@ -79,20 +102,29 @@ pub enum Kind {
     Tracker,
 }
 
-/// 読み込んだ規則の控え(規則の文を読み解くのは数秒かかるので、読み解いた形を置いておく)
-const CACHE_ADS: &str = "engine-ads.dat";
-const CACHE_TRACKERS: &str = "engine-trackers.dat";
-
 /// 保存していた例外と、読み解いた規則の控えを読み込み、規則の取り直しを、別のスレッドで始める(本体のプロセスで1回)。
 /// 控えがあれば、起動してすぐ(前回のタブを開く前)から止められる
 pub fn start(root: &Path, exceptions: Vec<String>) {
     *EXCEPTIONS.lock().expect("例外をロックできませんでした") = Some(exceptions.into_iter().collect());
+    apply_settings();
     let dir = root.join("filters");
     let cached = load_cache(&dir);
     let spawned = std::thread::Builder::new().name("nocta-blocker".into()).spawn(move || refresh_loop(dir, cached));
     if let Err(e) = spawned {
         eprintln!("広告と追跡の規則を読み込むスレッドを始められませんでした: {e}");
     }
+}
+
+/// 設定(blocking・blocking_japan)を写す。起動したときと、設定を変えたときに呼ぶ。
+/// 次に読み込むページから効く
+pub fn apply_settings() {
+    ENABLED.store(settings::get("blocking") == "on", Ordering::Release);
+    JAPAN_ENABLED.store(settings::get("blocking_japan") == "on", Ordering::Release);
+}
+
+/// 止めることを、設定で切っていないか
+fn enabled() -> bool {
+    ENABLED.load(Ordering::Acquire)
 }
 
 /// ファイルの更新時刻
@@ -102,21 +134,18 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 /// 控えが、規則の文より新しければ読み込む。読めたら true
 fn load_cache(dir: &Path) -> bool {
-    let fresh = |cache: &str, list: &List| match (modified(&dir.join(cache)), modified(&dir.join(list.file))) {
-        (Some(c), Some(l)) => c >= l,
-        _ => false,
-    };
-    if !fresh(CACHE_ADS, &ADS) || !fresh(CACHE_TRACKERS, &TRACKERS) {
-        return false;
-    }
-    let read = |cache: &str| -> Option<Engine> {
-        let bytes = std::fs::read(dir.join(cache)).ok()?;
+    let read = |list: &List| -> Option<Engine> {
+        let (cached, text) = (modified(&dir.join(list.cache))?, modified(&dir.join(list.file))?);
+        if cached < text {
+            return None;
+        }
+        let bytes = std::fs::read(dir.join(list.cache)).ok()?;
         let mut engine = Engine::default();
         engine.deserialize(&bytes).ok()?;
         Some(engine)
     };
-    let (Some(ads), Some(trackers)) = (read(CACHE_ADS), read(CACHE_TRACKERS)) else { return false };
-    *ENGINES.write().expect("規則をロックできませんでした") = Some(Arc::new(Engines { ads, trackers }));
+    let (Some(ads), Some(trackers), Some(japan)) = (read(&ADS), read(&TRACKERS), read(&JAPAN)) else { return false };
+    *ENGINES.write().expect("規則をロックできませんでした") = Some(Arc::new(Engines { ads, trackers, japan }));
     true
 }
 
@@ -141,7 +170,7 @@ fn refresh_loop(dir: PathBuf, cached: bool) {
 
 /// 次に取り直すまでの時間(手元のものが無い・古いなら0)
 fn next_fetch_in(dir: &Path) -> Duration {
-    let oldest = [&ADS, &TRACKERS]
+    let oldest = LISTS
         .iter()
         .map(|list| {
             std::fs::metadata(dir.join(list.file))
@@ -162,7 +191,7 @@ fn fetch_lists(dir: &Path) -> bool {
         return false;
     }
     let mut any = false;
-    for list in [&ADS, &TRACKERS] {
+    for list in LISTS {
         match fetch(list.url) {
             // 途中で切れたものを置かないよう、いったん別の名前で書いてから差し替える
             Ok(text) if text.starts_with('[') || text.starts_with('!') => {
@@ -194,12 +223,12 @@ fn load_engines(dir: &Path) {
         set.add_filter_list(text, ParseOptions::default());
         Engine::new_with_filter_set(set)
     };
-    let engines = Engines { ads: engine_of(&ADS), trackers: engine_of(&TRACKERS) };
+    let engines = Engines { ads: engine_of(&ADS), trackers: engine_of(&TRACKERS), japan: engine_of(&JAPAN) };
     // 次の起動のために、読み解いた形を控える(規則の文が手元にあるときだけ。同梱の版は毎回読み解く)
-    if dir.join(ADS.file).exists() && dir.join(TRACKERS.file).exists() {
-        for (cache, engine) in [(CACHE_ADS, &engines.ads), (CACHE_TRACKERS, &engines.trackers)] {
-            if let Err(e) = std::fs::write(dir.join(cache), engine.serialize()) {
-                eprintln!("規則の控えを書けませんでした({cache}): {e}");
+    if LISTS.iter().all(|list| dir.join(list.file).exists()) {
+        for (list, engine) in [(&ADS, &engines.ads), (&TRACKERS, &engines.trackers), (&JAPAN, &engines.japan)] {
+            if let Err(e) = std::fs::write(dir.join(list.cache), engine.serialize()) {
+                eprintln!("規則の控えを書けませんでした({}): {e}", list.cache);
             }
         }
     }
@@ -269,12 +298,14 @@ pub fn check(url: &str, page_url: &str, request_type: &str, method: &str) -> Opt
     if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ws")) {
         return None;
     }
-    if is_exception(&host_of(page_url)) {
+    if !enabled() || is_exception(&host_of(page_url)) {
         return None;
     }
     let engines = ENGINES.read().ok()?.clone()?;
     let request = Request::new(url, page_url, request_type, method).ok()?;
-    if engines.ads.check_network_request(&request).should_block() {
+    if engines.ads.check_network_request(&request).should_block()
+        || (JAPAN_ENABLED.load(Ordering::Acquire) && engines.japan.check_network_request(&request).should_block())
+    {
         Some(Kind::Ad)
     } else if engines.trackers.check_network_request(&request).should_block() {
         Some(Kind::Tracker)
@@ -291,12 +322,19 @@ pub fn check(url: &str, page_url: &str, request_type: &str, method: &str) -> Opt
 /// 1つの規則に読めない選択子が混ざると、まとめた規則ごと効かなくなるので、選択子ごとに1つの規則にする
 pub fn cosmetic_css(frame_url: &str, page_url: &str, first: bool, classes: &[String], ids: &[String]) -> Option<String> {
     let lower = frame_url.to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) || is_exception(&host_of(page_url)) {
+    if !(lower.starts_with("http://") || lower.starts_with("https://"))
+        || !enabled()
+        || is_exception(&host_of(page_url))
+    {
         return None;
     }
     let engines = ENGINES.read().ok()?.clone()?;
     let mut selectors: Vec<String> = Vec::new();
-    for engine in [&engines.ads, &engines.trackers] {
+    let mut list = vec![&engines.ads, &engines.trackers];
+    if JAPAN_ENABLED.load(Ordering::Acquire) {
+        list.push(&engines.japan);
+    }
+    for engine in list {
         let resources = engine.url_cosmetic_resources(frame_url);
         if first {
             selectors.extend(resources.hide_selectors.iter().cloned());
@@ -348,7 +386,7 @@ pub fn reset(tab_id: u32) {
 
 /// タブの止めた数(画面に送る形。ui/src/common/types.ts の TabState.blocked)
 pub fn tab_json(tab_id: u32, page_url: &str) -> Value {
-    let off = is_exception(&host_of(page_url));
+    let off = !enabled() || is_exception(&host_of(page_url));
     let guard = BLOCKED.lock().expect("止めた数をロックできませんでした");
     let (ads, trackers) = guard.as_ref().and_then(|m| m.get(&tab_id)).map_or((0, 0), |b| (b.ads, b.trackers));
     json!({ "ads": ads, "trackers": trackers, "off": off })
@@ -367,6 +405,8 @@ pub fn shield_json(tab_id: u32, page_url: &str) -> Value {
         "trackers": blocked.map_or(0, |b| b.trackers),
         "hosts": blocked.map_or(Vec::new(), |b| b.hosts.clone()),
         "ready": ENGINES.read().is_ok_and(|e| e.is_some()),
+        // 設定で、止めること全体を切っているか
+        "disabled": !enabled(),
     })
 }
 

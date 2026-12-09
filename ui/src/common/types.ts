@@ -37,6 +37,8 @@ export interface ShieldState {
   hosts: string[];
   /** 規則を読み込み終えたか(終えるまでは何も止めない) */
   ready: boolean;
+  /** 設定で、止めること全体を切っているか */
+  disabled: boolean;
 }
 
 /** ワークスペース(一覧に出す分だけ。タブの中身は、いまのワークスペースの分だけ tabs に入る) */
@@ -101,6 +103,10 @@ export interface Settings {
   startup: "restore" | "home";
   permissions: "ask" | "deny";
   home_background: "scene" | "picture";
+  /** 広告と追跡を止めるか */
+  blocking: "on" | "off";
+  /** 日本向けの広告の規則も使うか */
+  blocking_japan: "on" | "off";
   /** なぞる向き(DR・L・R・D・UD) → すること */
   gestures: Record<string, GestureAction>;
 }

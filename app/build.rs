@@ -1,12 +1,13 @@
-//! 広告と追跡の規則(EasyList・EasyPrivacy)を、はじめてビルドしたときに落とし、実行ファイルに同梱する
+//! 広告と追跡の規則(EasyList・EasyPrivacy・日本向けの AdGuard Japanese)を、はじめてビルドしたときに落とし、実行ファイルに同梱する
 //! (設計書「広告と追跡」: 初めての起動用に、ビルドに同梱した版を持つ)。
 //! 規則の本文はリポジトリに入れない。落とせなかったときは空にして、起動したあとの取得に任せる。
 
 use std::path::Path;
 
-const LISTS: [(&str, &str); 2] = [
+const LISTS: [(&str, &str); 3] = [
     ("easylist.txt", "https://easylist.to/easylist/easylist.txt"),
     ("easyprivacy.txt", "https://easylist.to/easylist/easyprivacy.txt"),
+    ("adguard-japanese.txt", "https://filters.adtidy.org/extension/ublock/filters/7.txt"),
 ];
 
 fn main() {
