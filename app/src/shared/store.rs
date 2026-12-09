@@ -80,6 +80,7 @@ enum Job {
     Bookmarks(Vec<SavedBookmark>),
     AddHistory(HistoryEntry),
     HistoryTitle(i64, String),
+    HistoryUrl(i64, String),
     DeleteHistory(i64),
     ClearHistory,
 }
@@ -158,6 +159,11 @@ pub fn add_history(entry: HistoryEntry) {
 /// 履歴のタイトルを変える(ページのタイトルは、開いたあとに届くため)
 pub fn set_history_title(id: i64, title: &str) {
     send(Job::HistoryTitle(id, title.to_string()));
+}
+
+/// 履歴のURLを変える(同じページの中で、ページがURLを書き換えたとき)
+pub fn set_history_url(id: i64, url: &str) {
+    send(Job::HistoryUrl(id, url.to_string()));
 }
 
 /// 履歴を1件消す
@@ -335,6 +341,7 @@ fn write_history(conn: &Connection, job: &Job) -> rusqlite::Result<()> {
             params![e.id, e.url, e.title, e.time],
         )?,
         Job::HistoryTitle(id, title) => conn.execute("UPDATE history SET title = ?2 WHERE id = ?1", params![id, title])?,
+        Job::HistoryUrl(id, url) => conn.execute("UPDATE history SET url = ?2 WHERE id = ?1", params![id, url])?,
         Job::DeleteHistory(id) => conn.execute("DELETE FROM history WHERE id = ?1", params![id])?,
         Job::ClearHistory => conn.execute("DELETE FROM history", [])?,
         _ => 0,

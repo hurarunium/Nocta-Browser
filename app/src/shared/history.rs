@@ -7,6 +7,11 @@
 //! - タブが最後に記録したURLと同じ(再読み込み・眠らせたタブを起こしたとき・起動し直して開いたとき)
 //!
 //! タイトルは、開いた時点ではまだ前のページのものなので、空で記録し、タイトルが届いたら書き換える。
+//!
+//! 同じページの中でURLだけが変わったとき(history.replaceState など。Google の検索結果は、表示のあとに
+//! &sei=… を足す)は、記録してから SAME_PAGE_WINDOW の間なら、新しく足さずに前の記録のURLを書き換える。
+//! 新しいページか同じページの中かは、on_load_start(新しいページのときだけ来る)の数で見分ける。
+//! 間をおいた同じページの中の移動(動画のサイトで次の動画へ移るなど)は、別の記録として足す。
 
 use super::state;
 use super::store::{self, HISTORY_LOADED, HistoryEntry};
@@ -43,6 +48,18 @@ fn recordable(url: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
+/// 同じページの中のURLの書き換えを、前の記録にまとめる間(ミリ秒)
+const SAME_PAGE_WINDOW: i64 = 3_000;
+
+/// タブで新しいページを読み込み始めたとき(client.rs の on_load_start から)
+pub fn on_load_start(tab: u32) {
+    state::with_model(|m| {
+        if let Some(t) = m.tab_mut(tab) {
+            t.documents = t.documents.wrapping_add(1);
+        }
+    });
+}
+
 fn now_millis() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
@@ -59,20 +76,33 @@ pub fn on_address(tab: u32, url: &str) {
         });
         return;
     }
-    let first = state::with_model(|m| {
+    // 記録する(Some)なら、同じページの中の書き換えとして前の記録をまとめる候補の番号(無ければ0)
+    let record = state::with_model(|m| {
         let t = m.tab_mut(tab)?;
         if t.recorded_url == url {
             return None;
         }
         t.recorded_url = url.to_string();
-        Some(())
+        let same_page = t.history_entry != 0 && t.documents == t.history_document;
+        t.history_document = t.documents;
+        Some(if same_page { t.history_entry } else { 0 })
     });
-    if first.is_none() {
-        return;
+    let Some(previous) = record else { return };
+    let now = now_millis();
+    if previous != 0 {
+        let merged = with(|h| {
+            let e = h.recent.iter_mut().find(|e| e.id == previous && now - e.time < SAME_PAGE_WINDOW)?;
+            e.url = url.to_string();
+            Some(())
+        });
+        if merged.is_some() {
+            store::set_history_url(previous, url);
+            return;
+        }
     }
     let entry = with(|h| {
         h.last_id += 1;
-        let entry = HistoryEntry { id: h.last_id, url: url.to_string(), title: String::new(), time: now_millis() };
+        let entry = HistoryEntry { id: h.last_id, url: url.to_string(), title: String::new(), time: now };
         h.recent.push_front(entry.clone());
         h.recent.truncate(HISTORY_LOADED);
         entry

@@ -156,6 +156,10 @@ pub struct Tab {
     pub recorded_url: String,
     /// このタブが最後に記録した履歴の番号(タイトルが届いたら書き換えるため。無ければ0)
     pub history_entry: i64,
+    /// このタブで読み込み始めたページ(文書)の数。同じページの中の移動では増えない(history.rs)
+    pub documents: u32,
+    /// 最後に履歴を記録したときの documents
+    pub history_document: u32,
 }
 
 impl Tab {
@@ -173,6 +177,8 @@ impl Tab {
             asleep: true,
             recorded_url: String::new(),
             history_entry: 0,
+            documents: 0,
+            history_document: 0,
         }
     }
 

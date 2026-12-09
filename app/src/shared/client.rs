@@ -176,6 +176,19 @@ wrap_load_handler! {
 
     impl LoadHandler {
         // 戻る・進むは、この通知の値を使う(on_load_end の時点では、まだ古いことがある。Phase 1)
+        // 新しいページ(文書)を読み込み始めたとき。同じページの中の移動(#・history.pushState/replaceState)では呼ばれない。
+        // ページの場所の知らせ(on_address_change)より先に来る(12/09、Macで確かめた)。履歴の見分けに使う(history.rs)
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            if self.tab_id != 0 && frame.is_some_and(|frame| frame.is_main() != 0) {
+                history::on_load_start(self.tab_id);
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut Browser>,
