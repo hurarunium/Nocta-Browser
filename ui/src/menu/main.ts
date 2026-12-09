@@ -195,6 +195,33 @@ function renderPermission(state: AppState): string {
   </div>`;
 }
 
+// ---- パスワード(保存するか尋ねる・ユーザー名を選ぶ) ----
+
+function renderPassword(state: AppState): string {
+  const p = state.password;
+  if (!p) return "";
+  const site = esc(hostOf(p.origin) || p.origin);
+  if (p.kind === "save") {
+    const user = p.usernames[0] ?? "";
+    return `<div class="popover permission-pop" role="alertdialog" aria-label="パスワードの保存">
+      <p class="permission-site">${site}</p>
+      <p class="permission-ask">${user ? `${esc(user)} の` : ""}パスワードを保存しますか?</p>
+      <div class="permission-actions">
+        <button type="button" class="pop-btn" data-command="password-never">このサイトでは保存しない</button>
+        <button type="button" class="pop-btn" data-command="password-skip">今回はしない</button>
+        <button type="button" class="pop-btn primary" data-command="password-save">保存する</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="popover permission-pop" role="dialog" aria-label="入れるユーザー名">
+    <p class="permission-site">${site}</p>
+    <p class="permission-ask">どのユーザー名で入りますか?</p>
+    <div class="password-users">${p.usernames
+      .map((u) => `<button type="button" class="menu-item" data-command="password-pick" data-user="${esc(u)}"><span>${esc(u || "(ユーザー名なし)")}</span></button>`)
+      .join("")}</div>
+  </div>`;
+}
+
 // ---- ブックマークと履歴の一覧(完成図のパネル。ページの場所の左上に出す) ----
 
 /** 履歴の「すべて消す」を一度押したか(もう一度押すと消す) */
@@ -272,7 +299,9 @@ function render(state: AppState): void {
                     ? renderUpdate(state)
                     : popover?.kind === "shield"
                       ? renderShield(state)
-                      : "";
+                      : popover?.kind === "passwordSave" || popover?.kind === "passwordPick"
+                        ? renderPassword(state)
+                        : "";
   if (!html) {
     rootEl.innerHTML = "";
     renderedHtml = "";
@@ -386,6 +415,17 @@ document.addEventListener("click", (e) => {
     case "permission-deny":
       open = false;
       report(send("permission", { allow: command === "permission-allow" ? 1 : 0 }));
+      return;
+    // パスワードの答えは、裏側が部品を閉じる
+    case "password-save":
+    case "password-skip":
+    case "password-never":
+      open = false;
+      report(send("password/save", { choice: command.slice(9) }));
+      return;
+    case "password-pick":
+      open = false;
+      report(send("password/pick", { user: el.dataset.user ?? "" }));
       return;
     case "history-clear":
       if (confirmClear) {

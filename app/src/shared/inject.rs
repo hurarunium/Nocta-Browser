@@ -1,6 +1,6 @@
 //! ページのプロセス(レンダラー)で、ページに小さなスクリプトを差し込む(設計書「差し込むスクリプト」)。
 //! 2026-12-06 の試作(Phase 1 の試作4)。マウスのジェスチャーと、要素を隠す規則のための
-//! ページの class・id(Phase 7)を、裏側へ送る。
+//! ページの class・id(Phase 7)と、ログインの送信・ログインの欄に触れたこと(Phase 8)を、裏側へ送る。
 //!
 //! - ページのスクリプトより先に動く on_context_created で、送るための関数を一時的に置き、
 //!   差し込んだスクリプトが手元に取り込んだら、すぐに消す(ページのスクリプトからは呼べない)
@@ -14,6 +14,15 @@ pub const GESTURE_MESSAGE: &str = "nocta.gesture";
 
 /// 裏側へ送るメッセージの名前(要素を隠す規則のための、ページの class と id。blocker.rs)
 pub const COSMETIC_MESSAGE: &str = "nocta.cosmetic";
+
+/// 裏側へ送るメッセージの名前(ログインの送信。ユーザー名とパスワード。passwords.rs)
+pub const LOGIN_MESSAGE: &str = "nocta.login";
+
+/// 裏側へ送るメッセージの名前(利用者がログインの欄に触れた。保存済みなら入れてもらう。passwords.rs)
+pub const FILL_MESSAGE: &str = "nocta.fill";
+
+/// ログインの送信で送る文字の長さの上限
+const LOGIN_MAX_LEN: usize = 4096;
 
 /// 要素を隠す規則のために送る文字の長さの上限
 const COSMETIC_MAX_LEN: usize = 256 * 1024;
@@ -87,6 +96,51 @@ const GESTURE_SCRIPT: &str = r#"
     e.preventDefault();
     e.stopImmediatePropagation();
   }, true);
+
+  // ---- パスワード(passwords.rs) ----
+  // ログインの欄: 見えているパスワードの欄と、その前にあるユーザー名らしい欄
+  const shown = (el) => el.type !== "hidden" && !el.disabled && el.getClientRects().length > 0;
+  const userLike = (el) => ["text", "email", "tel", ""].includes(el.type) || el.autocomplete === "username";
+  const loginOf = (el) => {
+    const root = el && (el.form || el.closest?.("form") || document);
+    if (!root) return null;
+    const inputs = [...root.querySelectorAll("input")].filter(shown);
+    const pw = el instanceof HTMLInputElement && el.type === "password" ? el : inputs.find((i) => i.type === "password");
+    if (!pw) return null;
+    const user = inputs.slice(0, inputs.indexOf(pw)).filter(userLike).pop() || null;
+    return { pw, user };
+  };
+  // 送信をとらえる: フォームの送信・送るボタンを押した・パスワードの欄で Enter。
+  // 同じ中身は1回だけ送る(ボタンとフォームの送信が続けて来るため)
+  let lastSent = "";
+  const capture = (el) => {
+    const login = loginOf(el);
+    if (!login || !login.pw.value) return;
+    const text = JSON.stringify({ u: login.user ? login.user.value : "", p: login.pw.value });
+    if (text === lastSent) return;
+    lastSent = text;
+    send("login", text);
+  };
+  addEventListener("submit", (e) => { if (e.target instanceof HTMLFormElement) capture(e.target); }, true);
+  addEventListener("click", (e) => {
+    if (!e.isTrusted) return;
+    const button = e.target instanceof Element && e.target.closest("button, input[type=submit], input[type=button], [role=button]");
+    if (button) capture(button);
+  }, true);
+  addEventListener("keydown", (e) => {
+    if (e.isTrusted && e.key === "Enter" && e.target instanceof HTMLInputElement && (e.target.type === "password" || userLike(e.target))) capture(e.target);
+  }, true);
+  // 自動入力を頼む: 利用者がログインの欄を押した・Tab で移ったとき(ページのスクリプトからの focus では頼まない)
+  let tabAt = 0;
+  addEventListener("keydown", (e) => { if (e.isTrusted && e.key === "Tab") tabAt = Date.now(); }, true);
+  const askFill = (el) => {
+    if (!(el instanceof HTMLInputElement) || !(el.type === "password" || userLike(el))) return;
+    const login = loginOf(el);
+    if (!login || login.pw.value || (el !== login.pw && el !== login.user)) return;
+    send("fill", "");
+  };
+  addEventListener("pointerdown", (e) => { if (e.isTrusted) askFill(e.target); }, true);
+  addEventListener("focusin", (e) => { if (Date.now() - tabAt < 1000) askFill(e.target); }, true);
 
   // ---- 要素を隠す規則(広告の空いた枠を消す。blocker.rs) ----
   // ページにある class と id を集めて裏側へ送ると、裏側が当たる規則の CSS を差し込む。
@@ -189,6 +243,10 @@ wrap_v8_handler! {
                 }
                 // ページの class と id(JSON)。中身は裏側で読み、長すぎるものは捨てる
                 "cosmetic" if text.len() <= COSMETIC_MAX_LEN => COSMETIC_MESSAGE,
+                // ログインの送信({"u":…,"p":…})。中身は裏側で読む
+                "login" if text.len() <= LOGIN_MAX_LEN => LOGIN_MESSAGE,
+                // ログインの欄に触れた(中身は無い)
+                "fill" if text.is_empty() => FILL_MESSAGE,
                 _ => return 1,
             };
             let Some(frame) = v8_context_get_current_context().and_then(|context| context.frame()) else {

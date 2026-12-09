@@ -416,6 +416,8 @@ pub fn close_popover() {
     if popover.kind == PopoverKind::Permission {
         super::permissions::on_popover_closed();
     }
+    // パスワードを尋ねる部品を、選ばずに閉じたら、保存しない・入れない
+    super::passwords::on_popover_closed(popover.kind);
     let (window, menu) = UI.with_borrow_mut(|ui| {
         ui.popover_closed = Some((popover.kind, Instant::now()));
         (ui.window.clone(), ui.menu_window.clone())

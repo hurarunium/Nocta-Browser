@@ -4,9 +4,10 @@
 use super::blocker;
 use super::downloads;
 use super::history;
-use super::inject::{COSMETIC_MESSAGE, GESTURE_MESSAGE};
+use super::inject::{COSMETIC_MESSAGE, FILL_MESSAGE, GESTURE_MESSAGE, LOGIN_MESSAGE};
 use super::keyboard::AppKeyboardHandler;
 use super::navigation;
+use super::passwords;
 use super::permissions;
 use super::settings;
 use super::state::{self, Role, TabView};
@@ -90,6 +91,19 @@ wrap_client! {
                 .unwrap_or_default();
             if name == GESTURE_MESSAGE {
                 run_gesture(&text);
+                return 1;
+            }
+            // パスワード(P-11)。どのサイトかは、送ってきたフレームの URL(Chromium が知っているもの)で決める
+            if name == LOGIN_MESSAGE {
+                if let Some(frame) = frame {
+                    passwords::on_login(self.tab_id, &CefString::from(&frame.url()).to_string(), &text);
+                }
+                return 1;
+            }
+            if name == FILL_MESSAGE {
+                if let Some(frame) = frame {
+                    passwords::on_fill_request(self.tab_id, frame);
+                }
                 return 1;
             }
             if name == COSMETIC_MESSAGE {

@@ -10,6 +10,7 @@ use super::downloads;
 use super::history;
 use super::home;
 use super::navigation;
+use super::passwords;
 use super::permissions;
 use super::settings;
 use super::state::{self, PopoverKind, Screen, TabView, Theme};
@@ -263,6 +264,25 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
         "permission" => {
             let allow = query_value(query, "allow").as_deref() == Some("1");
             ui_thread::post(move || permissions::answer(allow));
+        }
+        // ---- パスワード(P-11) ----
+        "password/save" => {
+            let choice = query_value(query, "choice").unwrap_or_default();
+            ui_thread::post(move || passwords::answer_save(&choice));
+        }
+        "password/pick" => {
+            let Some(user) = query_value(query, "user") else { return missing("user") };
+            ui_thread::post(move || passwords::answer_pick(&user));
+        }
+        "password/delete" => {
+            let (Some(origin), Some(user)) = (query_value(query, "origin"), query_value(query, "user")) else {
+                return missing("origin・user");
+            };
+            let never = query_value(query, "never").as_deref() == Some("1");
+            ui_thread::post(move || {
+                passwords::delete(&origin, &user, never);
+                state::broadcast();
+            });
         }
         "home/picture/clear" => home::clear_picture(),
         // ---- ダウンロード(P-12)・更新の知らせ(P-21) ----

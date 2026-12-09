@@ -157,8 +157,14 @@ body {
 
 .permission-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.password-users {
+  display: flex;
+  flex-direction: column;
 }
 
 .pop-btn {

@@ -56,7 +56,18 @@ export interface WorkspaceState {
  * bookmarks・history はブックマークと履歴の一覧
  */
 export interface PopoverState {
-  kind: "menu" | "tabMenu" | "bookmarks" | "history" | "zoom" | "permission" | "downloads" | "update" | "shield";
+  kind:
+    | "menu"
+    | "tabMenu"
+    | "bookmarks"
+    | "history"
+    | "zoom"
+    | "permission"
+    | "downloads"
+    | "update"
+    | "shield"
+    | "passwordSave"
+    | "passwordPick";
   tabId: number;
 }
 
@@ -128,6 +139,24 @@ export interface UpdateState {
   cef: string;
 }
 
+/** パスワードを尋ねる部品の中身(保存するか・どのユーザー名を入れるか) */
+export interface PasswordPrompt {
+  kind: "save" | "pick";
+  /** サイト(https://example.com の形) */
+  origin: string;
+  /** save なら保存するユーザー名1つ、pick なら選べるユーザー名 */
+  usernames: string[];
+}
+
+/** パスワードを保存したサイト(設定画面の一覧。パスワードそのものは来ない) */
+export interface SavedLogin {
+  origin: string;
+  /** never のときは空 */
+  username: string;
+  /** このサイトでは保存しない */
+  never: boolean;
+}
+
 /** ページが求めた許可(尋ねる部品に出す中身) */
 export interface PermissionRequest {
   /** 求めたサイト(https://example.com の形) */
@@ -165,6 +194,10 @@ export interface AppState {
   history: HistoryEntry[];
   /** 許可を尋ねているときの中身(尋ねる部品を出しているときだけ) */
   permission: PermissionRequest | null;
+  /** パスワードを尋ねる部品の中身(尋ねているときだけ) */
+  password: PasswordPrompt | null;
+  /** パスワードを保存したサイトの一覧 */
+  logins: SavedLogin[];
   /** 盾の部品の中身(開いているときだけ) */
   shield: ShieldState | null;
   /** ダウンロード(新しいものが先頭) */

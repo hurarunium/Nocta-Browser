@@ -261,6 +261,7 @@ pub fn close(id: u32) {
     });
     let Some(was_active) = closed else { return };
     super::permissions::on_tab_closed(id);
+    super::passwords::on_tab_closed(id);
     window::close_page(id);
     if was_active {
         apply_and_focus();

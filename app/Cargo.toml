@@ -41,6 +41,7 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 # 広告と追跡の規則を、起動したときと24時間ごとに取る(blocker.rs)
 ureq = "3"
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
 
 [build-dependencies]
 # はじめてビルドしたときに、広告と追跡の規則を落として同梱する(build.rs)

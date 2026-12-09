@@ -14,6 +14,7 @@ pub mod home;
 pub mod inject;
 pub mod keyboard;
 pub mod navigation;
+pub mod passwords;
 pub mod permissions;
 pub mod scheme;
 pub mod settings;
@@ -93,6 +94,7 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     state::apply_settings(&loaded.settings);
     settings::restore(&loaded.settings);
     bookmarks::restore(loaded.bookmarks);
+    passwords::restore(loaded.logins);
     history::restore(loaded.history, loaded.last_history_id);
     tabs::restore(loaded.session);
     let settings = Settings {

@@ -660,3 +660,30 @@ body {
   color: var(--faint);
 }
 
+
+/* パスワードを保存したサイトの一覧 */
+.logins {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.login-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.login-site,
+.login-user {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.login-user {
+  color: var(--muted);
+}

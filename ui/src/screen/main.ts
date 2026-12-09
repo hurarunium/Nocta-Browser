@@ -51,6 +51,22 @@ function radio(name: string, current: string, options: [string, string][]): stri
     .join("")}</div>`;
 }
 
+/** パスワードを保存したサイトの一覧と、消すボタン */
+function renderLogins(s: AppState): string {
+  if (!s.logins.length) return `<p class="note">保存したパスワードはありません。</p>`;
+  const rows = s.logins
+    .map(
+      (l) => `<div class="login-row">
+        <span class="login-site">${esc(l.origin.replace(/^https:\/\//, ""))}</span>
+        <span class="login-user">${l.never ? "保存しない" : esc(l.username || "(ユーザー名なし)")}</span>
+        <button type="button" class="link-button" data-action="delete-login" data-origin="${esc(l.origin)}"
+          data-user="${esc(l.username)}" data-never="${l.never ? 1 : 0}">消す</button>
+      </div>`,
+    )
+    .join("");
+  return `<div class="logins">${rows}</div>`;
+}
+
 function renderSettings(s: AppState): string {
   const set = s.settings;
   const hasPicture = homeInfo?.picture != null;
@@ -124,6 +140,11 @@ function renderSettings(s: AppState): string {
         ["off", "使わない"],
       ])}</div>
       <p class="note">変えたものは、次に読み込むページから効きます。</p>
+    </section>
+    <section>
+      <h2>パスワード</h2>
+      <p class="note">パスワードは、OSの鍵の保管場所(${s.os === "mac" ? "キーチェーン" : "資格情報マネージャー"})に置いています。ここには出しません。</p>
+      ${renderLogins(s)}
     </section>
     <section>
       <h2>ページからの許可</h2>
@@ -256,7 +277,7 @@ function render(): void {
     key = `workspaces:${JSON.stringify(s.workspaces)}:${s.activeWorkspaceId}:${editingId}:${confirmDeleteId}`;
     html = renderWorkspaces(s);
   } else if (tab?.view === "settings") {
-    key = `settings:${s.theme}:${JSON.stringify(s.settings)}:${s.os}:${homeInfo?.picture}:${pictureError}`;
+    key = `settings:${s.theme}:${JSON.stringify(s.settings)}:${JSON.stringify(s.logins)}:${s.os}:${homeInfo?.picture}:${pictureError}`;
     html = renderSettings(s);
   } else if (tab?.view === "home") {
     // 世界観の中身・ワークスペース・よく見るページが変わったら描き直す(時計は updateHomeClock で進める)
@@ -371,6 +392,15 @@ document.addEventListener("click", (e) => {
     case "new":
       knownIds = new Set(state?.workspaces.map((w) => w.id) ?? []);
       report(send("workspace/new"));
+      break;
+    case "delete-login":
+      report(
+        send("password/delete", {
+          origin: el.dataset.origin!,
+          user: el.dataset.user ?? "",
+          never: el.dataset.never === "1" ? 1 : 0,
+        }),
+      );
       break;
     case "clear-home-picture":
       pictureError = "";

@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 /// 表の形の版。形を変えたら上げ、migrate で古い形から移す
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 /// 起動したときに読み込む履歴の数(新しい順。一覧に出すのはこの分だけ)
 pub const HISTORY_LOADED: usize = 500;
@@ -63,6 +63,17 @@ pub struct HistoryEntry {
     pub time: i64,
 }
 
+/// パスワードを保存したサイトとユーザー名(パスワードそのものは、OSの鍵の保管場所にだけ置く。passwords.rs)
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedLogin {
+    /// サイトの起点(https://example.com)
+    pub origin: String,
+    /// never のときは空
+    pub username: String,
+    /// このサイトでは保存しない
+    pub never: bool,
+}
+
 /// 起動したときに読み込んだもの
 #[derive(Debug, Default)]
 pub struct Loaded {
@@ -75,6 +86,8 @@ pub struct Loaded {
     pub last_history_id: i64,
     /// 広告と追跡を止めないサイト(ホスト名)
     pub site_exceptions: Vec<String>,
+    /// パスワードを保存したサイトとユーザー名
+    pub logins: Vec<SavedLogin>,
 }
 
 enum Job {
@@ -82,6 +95,7 @@ enum Job {
     Setting(String, String),
     Bookmarks(Vec<SavedBookmark>),
     SiteExceptions(Vec<String>),
+    Logins(Vec<SavedLogin>),
     AddHistory(HistoryEntry),
     HistoryTitle(i64, String),
     HistoryUrl(i64, String),
@@ -156,6 +170,11 @@ pub fn save_bookmarks(bookmarks: Vec<SavedBookmark>) {
 }
 
 /// 広告と追跡を止めないサイトの一覧を、まるごと保存する
+/// パスワードを保存したサイトとユーザー名の一覧を保存する(表ごと置き換える)
+pub fn save_logins(logins: Vec<SavedLogin>) {
+    send(Job::Logins(logins));
+}
+
 pub fn save_site_exceptions(hosts: Vec<String>) {
     send(Job::SiteExceptions(hosts));
 }
@@ -198,6 +217,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     }
     if version < 3 {
         migrate_v3(conn)?;
+    }
+    if version < 4 {
+        migrate_v4(conn)?;
     }
     Ok(())
 }
@@ -261,6 +283,21 @@ fn migrate_v3(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// 版4: パスワードを保存したサイトとユーザー名(Phase 8)。パスワードそのものは置かない
+fn migrate_v4(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS passwords (
+             origin   TEXT NOT NULL,
+             username TEXT NOT NULL,
+             never    INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY (origin, username, never)
+         );
+         PRAGMA user_version = 4;
+         COMMIT;",
+    )
+}
+
 /// 開いていたワークスペースの位置は、設定の表にこの名前で置く
 const ACTIVE_WORKSPACE_KEY: &str = "session.active_workspace";
 
@@ -312,7 +349,14 @@ fn load(conn: &Connection) -> rusqlite::Result<Loaded> {
     let mut stmt = conn.prepare("SELECT host FROM site_exceptions ORDER BY host")?;
     let site_exceptions = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
 
-    Ok(Loaded { session, settings, bookmarks, history, last_history_id, site_exceptions })
+
+    let mut stmt = conn.prepare("SELECT origin, username, never FROM passwords ORDER BY origin, username")?;
+    let logins = stmt
+        .query_map([], |row| {
+            Ok(SavedLogin { origin: row.get(0)?, username: row.get(1)?, never: row.get::<_, i64>(2)? != 0 })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Loaded { session, settings, bookmarks, history, last_history_id, site_exceptions, logins })
 }
 
 fn write_session(conn: &mut Connection, session: &Session) -> rusqlite::Result<()> {
@@ -357,6 +401,18 @@ fn write_site_exceptions(conn: &mut Connection, hosts: &[String]) -> rusqlite::R
     tx.commit()
 }
 
+fn write_logins(conn: &mut Connection, logins: &[SavedLogin]) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM passwords", [])?;
+    for l in logins {
+        tx.execute(
+            "INSERT OR IGNORE INTO passwords (origin, username, never) VALUES (?1, ?2, ?3)",
+            params![l.origin, l.username, l.never as i64],
+        )?;
+    }
+    tx.commit()
+}
+
 fn write_bookmarks(conn: &mut Connection, bookmarks: &[SavedBookmark]) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM bookmarks", [])?;
@@ -391,6 +447,7 @@ fn write_loop(mut conn: Connection, receiver: Receiver<Job>) {
         let mut session = None;
         let mut bookmarks = None;
         let mut exceptions = None;
+        let mut logins = None;
         let mut settings = Vec::new();
         let mut history = Vec::new();
         for job in std::iter::once(first).chain(receiver.try_iter()) {
@@ -399,6 +456,7 @@ fn write_loop(mut conn: Connection, receiver: Receiver<Job>) {
                 Job::Session(s) => session = Some(s),
                 Job::Bookmarks(b) => bookmarks = Some(b),
                 Job::SiteExceptions(h) => exceptions = Some(h),
+                Job::Logins(l) => logins = Some(l),
                 Job::Setting(key, value) => settings.push((key, value)),
                 // 履歴は、来た順に書く
                 other => history.push(other),
@@ -431,6 +489,11 @@ fn write_loop(mut conn: Connection, receiver: Receiver<Job>) {
             && let Err(e) = write_site_exceptions(&mut conn, &hosts)
         {
             eprintln!("止めないサイトを保存できませんでした: {e}");
+        }
+        if let Some(logins) = logins
+            && let Err(e) = write_logins(&mut conn, &logins)
+        {
+            eprintln!("パスワードの一覧を保存できませんでした: {e}");
         }
         if let Some(session) = session
             && let Err(e) = write_session(&mut conn, &session)

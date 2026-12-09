@@ -6,6 +6,7 @@ use super::blocker;
 use super::bookmarks;
 use super::downloads;
 use super::history;
+use super::passwords;
 use super::permissions;
 use super::settings;
 use super::update;
@@ -120,6 +121,10 @@ pub enum PopoverKind {
     Permission,
     /// 止めた広告・追跡の部品(URL欄の盾から。P-08・P-13。blocker.rs)
     Shield,
+    /// パスワードを保存するか尋ねる部品(P-11。passwords.rs)
+    PasswordSave,
+    /// 自動入力するユーザー名を選ぶ部品(P-11。passwords.rs)
+    PasswordPick,
 }
 
 impl PopoverKind {
@@ -148,6 +153,8 @@ impl PopoverKind {
             Self::Update => "update",
             Self::Permission => "permission",
             Self::Shield => "shield",
+            Self::PasswordSave => "passwordSave",
+            Self::PasswordPick => "passwordPick",
         }
     }
 }
@@ -638,6 +645,14 @@ pub fn state_json() -> String {
                 (Some(p), Some(tab)) if p.kind == PopoverKind::Shield => blocker::shield_json(tab.id, &tab.url),
                 _ => serde_json::Value::Null,
             },
+            // パスワードを尋ねる部品の中身(尋ねているときだけ)
+            "password": if state.popover.is_some_and(|p| matches!(p.kind, PopoverKind::PasswordSave | PopoverKind::PasswordPick)) {
+                passwords::prompt_json()
+            } else {
+                serde_json::Value::Null
+            },
+            // 設定画面の、パスワードを保存したサイトの一覧(パスワードは入れない)
+            "logins": passwords::json(),
             "downloads": downloads::json(),
             "update": update::json(),
             "sideWidth": state.side_width,
