@@ -427,6 +427,13 @@ pub fn close_popover() {
     focus_content();
 }
 
+/// 全画面に入る・出る(⌃⌘F・F11)
+pub fn toggle_fullscreen() {
+    let Some(window) = window() else { return };
+    let fullscreen = window.is_fullscreen() == 0;
+    window.set_fullscreen(fullscreen as i32);
+}
+
 /// 窓のボタン(最小化・最大化・閉じる)
 pub fn window_op(op: &str) {
     let Some(window) = window() else { return };
@@ -561,8 +568,20 @@ wrap_window_delegate! {
             // 最大化のボタンの絵(最大化・元に戻す)を変えるため
             if let Some(window) = window {
                 state::set_maximized(window.is_maximized() != 0);
+                state::set_fullscreen(window.is_fullscreen() != 0);
             }
             // 窓が動いた・大きさが変わったら、開いている部品は閉じる(位置がずれるため)
+            close_popover();
+        }
+
+        // 全画面に入る・出る(緑のボタン・⌃⌘F・F11)。Mac では始まりと終わりの2回来るので、終わりで見る
+        fn on_window_fullscreen_transition(&self, window: Option<&mut Window>, is_completed: i32) {
+            if is_completed == 0 {
+                return;
+            }
+            if let Some(window) = window {
+                state::set_fullscreen(window.is_fullscreen() != 0);
+            }
             close_popover();
         }
 

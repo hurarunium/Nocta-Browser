@@ -86,6 +86,8 @@ function render(): void {
   forwardEl.disabled = !tab?.canGoForward;
   reloadEl.disabled = tab?.view !== "web";
   logoEl.classList.toggle("on", state.popover?.kind === "menu");
+  // 全画面では信号機が隠れるので、その空きも消す
+  document.body.classList.toggle("fullscreen", state.fullscreen);
   progressEl.classList.toggle("loading", !!tab?.loading);
   // 打っている途中(この帯に焦点があり、同じタブのまま)でなければ、いまのURLを出す。
   // 焦点がページや左の帯へ移っても、この帯の中では URL欄が選ばれたまま残るので、hasFocus も見る

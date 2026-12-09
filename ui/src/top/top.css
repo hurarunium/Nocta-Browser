@@ -33,6 +33,11 @@
   flex: none;
 }
 
+/* 全画面では、信号機が隠れるので空けない */
+body.fullscreen .traffic-space {
+  display: none;
+}
+
 /* ロゴ(押すとメニュー)。絵は src/assets/nocta.svg */
 .app-logo {
   display: grid;

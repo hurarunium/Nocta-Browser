@@ -3,7 +3,8 @@
 //! どのブラウザ(上の帯・左の帯・画面・メニュー・ページ)に焦点があっても、同じように効く。
 //!
 //! Ctrl(Macは ⌘)と: T 新しいタブ・W タブを閉じる・L URL欄へ・R 再読み込み・Shift+T 閉じたタブを開き直す・
-//! +/-/0 拡大・縮小。Ctrl+Tab / Ctrl+Shift+Tab 次・前のタブ(Macも Ctrl)。F12 開発者ツール
+//! +/-/0 拡大・縮小。Ctrl+Tab / Ctrl+Shift+Tab 次・前のタブ(Macも Ctrl)。F12 開発者ツール。
+//! 全画面: Mac は ⌃⌘F、Windows は F11
 
 use super::navigation;
 use super::state;
@@ -19,7 +20,9 @@ const ALT: u32 = 1 << 3;
 const COMMAND: u32 = 1 << 7;
 
 /// Windowsの仮想キーの番号(CEFは、Macでも同じ番号に直して渡す)
+const VK_F11: i32 = 0x7A;
 const VK_F12: i32 = 0x7B;
+const VK_F: i32 = 0x46;
 const VK_TAB: i32 = 0x09;
 const VK_I: i32 = 0x49;
 const VK_L: i32 = 0x4C;
@@ -48,6 +51,7 @@ enum Command {
     Reload,
     /// 次(+1)・前(-1)のタブ
     CycleTab(i32),
+    ToggleFullscreen,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +76,15 @@ fn command_for(event: &KeyEvent) -> Option<Command> {
     let devtools_mods = if cfg!(target_os = "macos") { COMMAND | ALT } else { CONTROL | SHIFT };
     if code == VK_I && modifiers & devtools_mods == devtools_mods {
         return Some(Command::ToggleDevTools);
+    }
+
+    // 全画面: Mac は ⌃⌘F、Windows は F11(OS の決まりに合わせる)
+    if cfg!(target_os = "macos") {
+        if code == VK_F && modifiers & (CONTROL | COMMAND) == (CONTROL | COMMAND) {
+            return Some(Command::ToggleFullscreen);
+        }
+    } else if code == VK_F11 {
+        return Some(Command::ToggleFullscreen);
     }
 
     // 次・前のタブ: Ctrl+Tab・Ctrl+Shift+Tab(Macも Ctrl。Chrome と同じ)
@@ -173,6 +186,7 @@ fn run(command: Command) {
         Command::FocusAddress => window::focus_address(),
         Command::Reload => navigation::reload(),
         Command::CycleTab(delta) => tabs::cycle(delta),
+        Command::ToggleFullscreen => window::toggle_fullscreen(),
         Command::ToggleDevTools | Command::Zoom(_) => {}
     }
 }

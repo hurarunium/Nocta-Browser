@@ -299,6 +299,8 @@ struct State {
     theme: Theme,
     popover: Option<Popover>,
     maximized: bool,
+    /// 全画面か(Mac では、上の帯の左の信号機の空きを消すため)
+    fullscreen: bool,
     /// 左の帯の幅(CSSのpx)
     side_width: i32,
     /// 窓を閉じる途中か(ブラウザが1つ閉じるたびに、もう一度窓を閉じる)
@@ -336,6 +338,7 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
         theme: Theme::System,
         popover: None,
         maximized: false,
+        fullscreen: false,
         side_width: SIDE_WIDTH,
         closing: false,
         saved_session: None,
@@ -411,6 +414,13 @@ pub fn set_popover(popover: Option<Popover>) {
 
 pub fn set_maximized(maximized: bool) {
     let changed = with_state(|state| std::mem::replace(&mut state.maximized, maximized) != maximized);
+    if changed {
+        broadcast();
+    }
+}
+
+pub fn set_fullscreen(fullscreen: bool) {
+    let changed = with_state(|state| std::mem::replace(&mut state.fullscreen, fullscreen) != fullscreen);
     if changed {
         broadcast();
     }
@@ -522,6 +532,7 @@ pub fn state_json() -> String {
         json!({
             "os": if cfg!(target_os = "macos") { "mac" } else { "windows" },
             "maximized": state.maximized,
+            "fullscreen": state.fullscreen,
             "theme": state.theme.name(),
             "activeTabId": w.map_or(0, |w| w.active_tab),
             "tabs": tabs,

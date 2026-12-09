@@ -43,6 +43,8 @@ export type ScreenName = "workspaces";
 export interface AppState {
   os: Os;
   maximized: boolean;
+  /** 全画面か(Mac では、上の帯の左の信号機の空きを消す) */
+  fullscreen: boolean;
   theme: Theme;
   activeTabId: number;
   /** いまのワークスペースのタブ(並び順) */
