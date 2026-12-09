@@ -8,6 +8,7 @@ import "../common/base.css";
 import "./side.css";
 import { icon } from "../common/icons";
 import { onState, report, send } from "../common/ipc";
+import { esc, faviconImg, hostOf, installFaviconFallback } from "../common/site";
 import { applyTheme } from "../common/theme";
 import type { AppState, TabState } from "../common/types";
 
@@ -16,40 +17,21 @@ const resizeEl = document.getElementById("resize")!;
 
 let state: AppState | null = null;
 
-function esc(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return "";
-  }
-}
-
 /** タブの名前に出す文字。タイトルが無ければURL、空白のページは「新しいタブ」 */
 function titleOf(tab: TabState): string {
   if (tab.view === "settings") return "設定";
+  if (tab.view === "home") return "ホーム";
   if (tab.url === "about:blank" || tab.url === "") return "新しいタブ";
   return tab.title || tab.url;
 }
 
-/** サイトの頭文字と色(ファビコンが無いとき・読めないときの代わり) */
-function letterIcon(tab: TabState): string {
-  const host = hostOf(tab.url).replace(/^www\./, "");
-  const hue = [...host].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-  const letter = host ? host.charAt(0).toUpperCase() : "·";
-  return `<span class="fav" style="--hue:${hue}">${esc(letter)}</span>`;
-}
-
 function favicon(tab: TabState): string {
   if (tab.view === "settings") return `<span class="fav fav-icon">${icon("settings")}</span>`;
+  if (tab.view === "home") return `<span class="fav fav-icon">${icon("home")}</span>`;
   // 新しいタブ(サイトが無い)は、タブのアイコン
   if (!hostOf(tab.url)) return `<span class="fav fav-icon fav-blank">${icon("tab")}</span>`;
-  if (!tab.favicon) return letterIcon(tab);
-  // 読めなかったら、頭文字に差し替える(下の error の受け口)
-  return `<img class="fav fav-img" src="${esc(tab.favicon)}" alt="" data-fallback="${esc(letterIcon(tab))}" />`;
+  // 読めなかったら、頭文字に差し替える(installFaviconFallback)
+  return faviconImg(tab.url, tab.favicon);
 }
 
 function render(): void {
@@ -85,14 +67,7 @@ onState((next) => {
 });
 
 // ファビコンが読めなかったら、頭文字に差し替える
-stripEl.addEventListener(
-  "error",
-  (e) => {
-    const img = e.target as HTMLElement;
-    if (img instanceof HTMLImageElement && img.dataset.fallback) img.outerHTML = img.dataset.fallback;
-  },
-  true,
-);
+installFaviconFallback(stripEl);
 
 // ---- 押す ----
 

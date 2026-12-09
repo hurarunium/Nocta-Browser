@@ -1,24 +1,22 @@
 // 画面(ページの場所に、ページの代わりに出す画面用のブラウザ)のスクリプト。
-// 裏側がページを隠して、この画面を見せる。出すものは2つ:
+// 裏側がページを隠して、この画面を見せる。出すものは3つ:
 // - 設定(いまのタブが settings のとき)。完成図の設定を移したもの
+// - ホーム(いまのタブが home のとき。新しいタブはホームで開く)。描き方は home.ts
 // - ワークスペースの画面(screen が workspaces のとき)。完成図のモーダルを、ページの場所いっぱいに描く。
 //   選ぶ(押す・数字のキー)に加え、作る・名前と色を変える・消すも、ここに置く(12/09、ふらるの決定)
-// ホームは Phase 4。
 
 import "../common/base.css";
 import "./screen.css";
 import { icon } from "../common/icons";
 import { onState, report, send } from "../common/ipc";
+import { esc, installFaviconFallback } from "../common/site";
 import { applyTheme } from "../common/theme";
-import type { AppState, Theme, WorkspaceState } from "../common/types";
+import type { AppState, HomeInfo, Theme, WorkspaceState } from "../common/types";
+import { applyHomePicture, loadHomeInfo, renderHome, updateHomeClock } from "./home";
 
 const screenEl = document.getElementById("screen")!;
 
 let state: AppState | null = null;
-
-function esc(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
 
 // ---- 設定 ----
 // Phase 3 は配色と情報だけ。ほかの項目は、それぞれの Phase で足す
@@ -118,6 +116,31 @@ function renderWorkspaces(s: AppState): string {
   </div>`;
 }
 
+// ---- ホーム ----
+
+/** ホームの世界観の中身(ホームを出すたびに読み直す) */
+let homeInfo: HomeInfo | null = null;
+/** いまホームを出しているか(出し始めたときに、中身を読み直すため) */
+let homeShown = false;
+
+function showHome(shown: boolean): void {
+  if (shown === homeShown) return;
+  homeShown = shown;
+  if (!shown) return;
+  loadHomeInfo()
+    .then((info) => {
+      homeInfo = info;
+      applyHomePicture(info);
+      render();
+    })
+    .catch((e) => console.error(e));
+}
+
+// 時計を進める(ホームを出している間だけ。描き直さずに書き換える)
+window.setInterval(() => {
+  if (homeShown) updateHomeClock(screenEl, homeInfo);
+}, 10_000);
+
 // ---- 描く ----
 
 /** いま描いているもの(変わったときだけ描き直す。ラジオボタンの焦点を保つため) */
@@ -138,24 +161,40 @@ function render(): void {
   } else if (tab?.view === "settings") {
     key = `settings:${s.theme}`;
     html = renderSettings(s);
+  } else if (tab?.view === "home") {
+    // 世界観の中身・ワークスペース・よく見るページが変わったら描き直す(時計は updateHomeClock で進める)
+    key = `home:${JSON.stringify([s.workspaces, s.activeWorkspaceId, s.bookmarks.slice(0, 6), homeInfo])}`;
+    html = renderHome(s, homeInfo);
   }
+  showHome(key.startsWith("home:"));
   if (key === renderedKey) return;
   renderedKey = key;
-  // 名前の入力欄に打っている途中なら、打った文字と選択を、描き直したあとに戻す
+  // 入力欄(ワークスペースの名前・ホームの検索)に打っている途中なら、打った文字と選択を、描き直したあとに戻す
   const typing = document.activeElement;
   const kept =
-    typing instanceof HTMLInputElement && typing.classList.contains("ws-name")
-      ? { id: typing.dataset.id, value: typing.value, start: typing.selectionStart, end: typing.selectionEnd }
+    typing instanceof HTMLInputElement && (typing.classList.contains("ws-name") || typing.dataset.keep)
+      ? {
+          id: typing.dataset.id ?? typing.dataset.keep,
+          value: typing.value,
+          start: typing.selectionStart,
+          end: typing.selectionEnd,
+        }
       : null;
   screenEl.innerHTML = html;
+  if (kept) {
+    const again = screenEl.querySelector<HTMLInputElement>(
+      `input[data-keep="${CSS.escape(kept.id ?? "")}"], input.ws-name[data-id="${CSS.escape(kept.id ?? "")}"]`,
+    );
+    if (again) {
+      again.value = kept.value;
+      again.focus();
+      again.setSelectionRange(kept.start, kept.end);
+      return;
+    }
+  }
+  // 編集を始めたら、名前の入力欄へ
   const input = screenEl.querySelector<HTMLInputElement>(".ws-name");
-  if (!input) return;
-  if (kept && kept.id === input.dataset.id) {
-    input.value = kept.value;
-    input.focus();
-    input.setSelectionRange(kept.start, kept.end);
-  } else {
-    // 編集を始めたら、名前の入力欄へ
+  if (input) {
     input.focus();
     input.select();
   }
@@ -206,6 +245,10 @@ document.addEventListener("click", (e) => {
   switch (el.dataset.action) {
     case "switch":
       report(send("workspace/switch", { id }));
+      break;
+    case "open":
+      // ホームのよく見るページ: いまのタブで開く
+      report(send("navigate", { input: el.dataset.url! }));
       break;
     case "edit":
       editingId = id;
@@ -275,6 +318,18 @@ document.addEventListener("focusout", (e) => {
     commitName(target);
   }
 });
+
+// ホームの検索欄: URL欄と同じく、URLなら開き、言葉なら検索する
+document.addEventListener("submit", (e) => {
+  const form = e.target as HTMLFormElement;
+  if (!form.classList.contains("home-search")) return;
+  e.preventDefault();
+  const input = (form.elements.namedItem("q") as HTMLInputElement).value.trim();
+  if (input) report(send("navigate", { input }));
+});
+
+// よく見るページのファビコンが読めなかったら、頭文字に差し替える
+installFaviconFallback(screenEl);
 
 document.addEventListener("change", (e) => {
   const el = e.target as HTMLInputElement;

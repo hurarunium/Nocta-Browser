@@ -11,11 +11,8 @@ use super::store::Session;
 use super::window;
 use cef::ImplBrowser;
 
-/// 新しいタブで開くページ(ホームは Phase 4)
+/// 新しいタブの、ページ用のブラウザに開くページ。このURLのタブには、ホームを出す(state.rs の Tab::new)
 pub const NEW_TAB_URL: &str = "about:blank";
-
-/// 初めて起動したときに開くページ
-const START_URL: &str = "https://www.google.com/";
 
 /// ワークスペースの名前の長さの上限(文字数)
 const WORKSPACE_NAME_MAX: usize = 40;
@@ -28,7 +25,8 @@ pub fn restore(session: Option<Session>) {
     state::with_model(|m| {
         let session = session.filter(|s| !s.workspaces.is_empty());
         let Some(session) = session else {
-            let ws = new_workspace(m, START_URL);
+            // 初めて起動したときは、ホームを出す
+            let ws = new_workspace(m, NEW_TAB_URL);
             m.active_workspace = ws;
             wake_active(m);
             return;
@@ -42,6 +40,8 @@ pub fn restore(session: Option<Session>) {
                 let mut tab = Tab::new(tab_id, &saved_tab.url);
                 tab.title = saved_tab.title.clone();
                 tab.favicon = saved_tab.favicon.clone();
+                // 開き直したページは、履歴に記録し直さない(history.rs)
+                tab.recorded_url = saved_tab.url.clone();
                 m.tabs.push(tab);
                 tabs.push(tab_id);
             }
@@ -182,7 +182,7 @@ pub fn open(url: &str, after: Option<u32>, background: bool) -> Option<u32> {
     Some(id)
 }
 
-/// 新しいタブ(空白のページ)を開き、URL欄へ移る
+/// 新しいタブ(ホーム)を開き、URL欄へ移る
 pub fn open_new() {
     if open(NEW_TAB_URL, None, false).is_some() {
         window::focus_address();

@@ -2,6 +2,8 @@
 //! 画面(上の帯・左の帯・画面・メニュー)は表示と依頼だけを持ち、裏側が状態を変えるたびに、まとめて1つのJSONで送る(帰り)。
 //! タブ・ワークスペースを変える手順は tabs.rs。ここは値の置き場と、画面への送り。
 
+use super::bookmarks;
+use super::history;
 use super::store::{self, SavedTab, SavedWorkspace, Session};
 use super::ui_thread;
 use cef::*;
@@ -38,6 +40,8 @@ pub enum TabView {
     Web,
     /// 設定(画面のブラウザに描き、ページ用のブラウザは隠す)
     Settings,
+    /// ホーム(画面のブラウザに描き、ページ用のブラウザは隠す。P-16)。新しいタブはこれで開く
+    Home,
 }
 
 /// ページの場所いっぱいに出す、タブに属さない画面
@@ -97,6 +101,10 @@ pub enum PopoverKind {
     Menu,
     /// タブの右クリックのメニュー
     TabMenu,
+    /// ブックマークの一覧(P-03)
+    Bookmarks,
+    /// 履歴の一覧(P-04)
+    History,
 }
 
 impl PopoverKind {
@@ -104,6 +112,8 @@ impl PopoverKind {
         match text {
             "menu" => Some(Self::Menu),
             "tabMenu" => Some(Self::TabMenu),
+            "bookmarks" => Some(Self::Bookmarks),
+            "history" => Some(Self::History),
             _ => None,
         }
     }
@@ -112,6 +122,8 @@ impl PopoverKind {
         match self {
             Self::Menu => "menu",
             Self::TabMenu => "tabMenu",
+            Self::Bookmarks => "bookmarks",
+            Self::History => "history",
         }
     }
 }
@@ -140,9 +152,14 @@ pub struct Tab {
     pub view: TabView,
     /// ページ用のブラウザを閉じて、URL・タイトル・ファビコンだけを残しているか(眠らせたタブ。P-14)
     pub asleep: bool,
+    /// このタブが最後に履歴に記録したURL(同じURLを続けて記録しないため。history.rs)
+    pub recorded_url: String,
+    /// このタブが最後に記録した履歴の番号(タイトルが届いたら書き換えるため。無ければ0)
+    pub history_entry: i64,
 }
 
 impl Tab {
+    /// 新しいタブ。空白のページ(NEW_TAB_URL)なら、ホームを出す
     pub fn new(id: u32, url: &str) -> Self {
         Self {
             id,
@@ -152,23 +169,40 @@ impl Tab {
             loading: false,
             can_go_back: false,
             can_go_forward: false,
-            view: TabView::Web,
+            view: if url == super::tabs::NEW_TAB_URL { TabView::Home } else { TabView::Web },
             asleep: true,
+            recorded_url: String::new(),
+            history_entry: 0,
         }
     }
 
+    /// 空白のページか(新しいタブのまま)
+    pub fn is_blank(&self) -> bool {
+        self.url.is_empty() || self.url == super::tabs::NEW_TAB_URL
+    }
+
     fn to_json(&self) -> serde_json::Value {
-        let settings = self.view == TabView::Settings;
+        let web = self.view == TabView::Web;
+        let (view, title) = match self.view {
+            TabView::Web => ("web", self.title.as_str()),
+            TabView::Settings => ("settings", "設定"),
+            TabView::Home => ("home", "ホーム"),
+        };
+        // 設定・ホームを開いているときの「戻る」は、閉じてページへ戻る(戻る先のページがあるときだけ)
+        let back_to_page = match self.view {
+            TabView::Web => false,
+            TabView::Settings => true,
+            TabView::Home => !self.is_blank(),
+        };
         json!({
             "id": self.id,
             "url": self.url,
-            "title": if settings { "設定" } else { self.title.as_str() },
-            "favicon": if settings { "" } else { self.favicon.as_str() },
-            "loading": self.loading && !settings,
-            // 設定を開いているときの「戻る」は、設定を閉じてページへ戻る
-            "canGoBack": self.can_go_back || settings,
-            "canGoForward": self.can_go_forward && !settings,
-            "view": if settings { "settings" } else { "web" },
+            "title": title,
+            "favicon": if web { self.favicon.as_str() } else { "" },
+            "loading": self.loading && web,
+            "canGoBack": self.can_go_back || back_to_page,
+            "canGoForward": self.can_go_forward && web,
+            "view": view,
             "asleep": self.asleep,
         })
     }
@@ -505,7 +539,8 @@ fn workspaces_json(m: &Model) -> serde_json::Value {
                 .take(3)
                 .map(|t| match () {
                     _ if t.view == TabView::Settings => "設定",
-                    _ if t.url.is_empty() || t.url == "about:blank" => "新しいタブ",
+                    _ if t.view == TabView::Home => "ホーム",
+                    _ if t.is_blank() => "新しいタブ",
                     _ if t.title.is_empty() => t.url.as_str(),
                     _ => t.title.as_str(),
                 })
@@ -543,6 +578,13 @@ pub fn state_json() -> String {
             "screen": m.screen.map(Screen::name),
             "canReopenTab": !m.closed.is_empty(),
             "popover": state.popover.map(|p| json!({ "kind": p.kind.name(), "tabId": p.tab })),
+            "bookmarks": bookmarks::json(),
+            // 履歴は長いので、一覧を開いているときだけ送る
+            "history": if state.popover.is_some_and(|p| p.kind == PopoverKind::History) {
+                history::json()
+            } else {
+                json!([])
+            },
             "sideWidth": state.side_width,
             "version": {
                 "app": env!("CARGO_PKG_VERSION"),

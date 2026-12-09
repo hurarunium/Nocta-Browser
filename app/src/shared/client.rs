@@ -1,6 +1,7 @@
 //! ブラウザごとの出来事(作られた・閉じた・タイトルが変わった・読み込みの状態 など)を受け取る。
 //! どれもUIのスレッドで呼ばれる。
 
+use super::history;
 use super::inject::GESTURE_MESSAGE;
 use super::keyboard::AppKeyboardHandler;
 use super::navigation;
@@ -128,6 +129,8 @@ wrap_display_handler! {
                 return;
             }
             let title = title.map(CefString::to_string).unwrap_or_default();
+            // 履歴を先に変える(タブを変えたときの知らせで、履歴の一覧も新しくなるように)
+            history::on_title(self.tab_id, &title);
             state::update_tab(self.tab_id, |tab| tab.title = title.clone());
             if state::active_tab().is_some_and(|tab| tab.id == self.tab_id) {
                 window::set_title(&title);
@@ -143,6 +146,7 @@ wrap_display_handler! {
             let is_main = frame.is_some_and(|frame| frame.is_main() != 0);
             if self.role == Role::Page && is_main {
                 let url = url.map(CefString::to_string).unwrap_or_default();
+                history::on_address(self.tab_id, &url);
                 let favicon = favicon_of(&url);
                 state::update_tab(self.tab_id, |tab| {
                     tab.url = url;

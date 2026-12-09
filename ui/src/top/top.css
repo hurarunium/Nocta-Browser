@@ -193,3 +193,36 @@ body.fullscreen .traffic-space {
   background: #c42b1c;
   color: #fff;
 }
+
+/* URL欄の右の、ブックマークの星。入れたページでは緑で塗る(完成図と同じ) */
+.addr-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.addr-btn[hidden] {
+  display: none;
+}
+
+.addr-btn .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.addr-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.star.on {
+  color: var(--accent);
+}
+
+.star.on .icon {
+  fill: currentColor;
+}

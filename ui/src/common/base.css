@@ -70,3 +70,28 @@ button {
   stroke-linejoin: round;
   flex: none;
 }
+
+/* サイトのファビコン(左の帯・メニュー・画面で共通)。無いときは頭文字と色(common/site.ts の letterIcon) */
+.fav {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 4px;
+  background: hsl(var(--hue) 45% 42%);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.fav-icon {
+  background: none;
+  color: var(--accent);
+}
+
+/* ページのファビコン(画像) */
+.fav-img {
+  background: none;
+  object-fit: contain;
+}

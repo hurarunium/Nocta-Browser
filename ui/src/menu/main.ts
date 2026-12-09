@@ -1,23 +1,20 @@
 // メニュー(親の窓の子の、小さな別の窓に出す画面)のスクリプト。
 // 裏側から状態を受け取り、開いている部品を1つだけ描いて、その大きさを測って裏側へ送る。
 // 裏側は、その大きさでメニューの窓を見せ、焦点を移す。外を押すと焦点が外れるので閉じる(関門3)。
-// 部品は2つ: ロゴのメニュー(menu)と、タブの右クリックのメニュー(tabMenu)。
+// 部品は4つ: ロゴのメニュー(menu)、タブの右クリックのメニュー(tabMenu)、ブックマークと履歴の一覧(bookmarks・history)。
 
 import "../common/base.css";
 import "./menu.css";
 import { icon, type IconName } from "../common/icons";
 import { onState, report, send } from "../common/ipc";
+import { esc, faviconImg, installFaviconFallback } from "../common/site";
 import { applyTheme } from "../common/theme";
-import type { AppState } from "../common/types";
+import type { AppState, HistoryEntry } from "../common/types";
 
 const rootEl = document.getElementById("root")!;
 
 /** 部品を開いているか(閉じる依頼を二重に送らないため) */
 let open = false;
-
-function esc(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
 
 function item(name: IconName, command: string, label: string, disabled = false): string {
   return `<button type="button" class="menu-item" role="menuitem" data-command="${command}" ${disabled ? "disabled" : ""}>${icon(name)}<span>${label}</span></button>`;
@@ -34,6 +31,9 @@ function renderMenu(state: AppState): string {
   return `<div class="popover app-menu" role="menu" aria-label="Nocta のメニュー">
     ${workspace}
     ${item("tab", "new-tab", "新しいタブ")}
+    ${item("home", "home", "ホーム")}
+    ${item("bookmark", "bookmarks", "ブックマーク")}
+    ${item("clock", "history", "履歴")}
     ${item("settings", "settings", "設定")}
     <div class="menu-sep"></div>
     ${item("power", "quit", "終了")}
@@ -46,38 +46,109 @@ function renderTabMenu(state: AppState, tabId: number): string {
   const split = inSplit
     ? item("split", "unsplit", "並べて表示をやめる")
     : item("split", "split", "いまのタブと並べて表示", tabId === state.activeTabId);
+  const tab = state.tabs.find((t) => t.id === tabId);
+  const isWeb = !!tab && tab.view === "web" && /^(https?|file):/i.test(tab.url);
+  const bookmarked = !!tab && state.bookmarks.some((b) => b.url === tab.url);
   return `<div class="popover app-menu tab-menu" role="menu" aria-label="タブのメニュー" data-tab="${tabId}">
     ${split}
     <div class="menu-sep"></div>
     ${item("reload", "tab-reload", "再読み込み")}
     ${item("tab", "tab-duplicate", "タブを複製")}
+    ${item("star", "tab-bookmark", bookmarked ? "ブックマークから外す" : "ブックマークに入れる", !isWeb)}
     <div class="menu-sep"></div>
     ${item("close", "tab-close", "タブを閉じる")}
   </div>`;
 }
 
+// ---- ブックマークと履歴の一覧(完成図のパネル。ページの場所の左上に出す) ----
+
+/** 履歴の「すべて消す」を一度押したか(もう一度押すと消す) */
+let confirmClear = false;
+
+/** 一覧の1行。押すとそのURLを開き、× で消す */
+function listRow(url: string, title: string, deleteCommand: string, id: number, lead: string): string {
+  return `<div class="list-row">
+    <button type="button" class="list-item" data-command="open" data-url="${esc(url)}" title="${esc(url)}">
+      ${lead}<span class="list-main"><span>${esc(title || url)}</span><small>${esc(url)}</small></span></button>
+    <button type="button" class="list-delete" data-command="${deleteCommand}" data-id="${id}"
+      title="消す" aria-label="${esc(title || url)} を消す">${icon("close")}</button>
+  </div>`;
+}
+
+function panel(title: string, kind: string, body: string, empty: string, footer = ""): string {
+  return `<div class="popover panel panel-${kind}" role="dialog" aria-label="${title}">
+    <header class="panel-header"><h2>${title}</h2>
+      <button type="button" class="panel-close" data-command="close" title="閉じる" aria-label="閉じる">${icon("close")}</button></header>
+    <div class="panel-body">${body || `<p class="panel-empty">${empty}</p>`}</div>
+    ${footer}
+  </div>`;
+}
+
+function renderBookmarks(state: AppState): string {
+  const body = state.bookmarks.map((b) => listRow(b.url, b.title, "bookmark-delete", b.id, faviconImg(b.url))).join("");
+  return panel("ブックマーク", "bookmarks", body, "まだありません。URL欄の星で入れられます。");
+}
+
+/** 見た時刻。今日なら時:分、ほかは月/日 */
+function timeOf(entry: HistoryEntry, now: Date): string {
+  const t = new Date(entry.time);
+  if (t.toDateString() === now.toDateString()) return `${t.getHours()}:${String(t.getMinutes()).padStart(2, "0")}`;
+  return `${t.getMonth() + 1}/${t.getDate()}`;
+}
+
+function renderHistory(state: AppState): string {
+  const now = new Date();
+  const body = state.history
+    .map((h) => listRow(h.url, h.title, "history-delete", h.id, `<span class="list-time">${timeOf(h, now)}</span>`))
+    .join("");
+  const footer = state.history.length
+    ? `<footer class="panel-footer">
+        <button type="button" class="panel-clear ${confirmClear ? "confirm" : ""}" data-command="history-clear">
+          ${confirmClear ? "もう一度押すと、履歴をすべて消します" : "履歴をすべて消す"}</button></footer>`
+    : "";
+  return panel("履歴", "history", body, "まだありません。", footer);
+}
+
+/** いま描いているもの(同じなら描き直さない。一覧のスクロールの位置を保つため) */
+let renderedHtml = "";
+let latest: AppState | null = null;
+
 function render(state: AppState): void {
+  latest = state;
   applyTheme(state.theme);
   const popover = state.popover;
+  if (popover?.kind !== "history") confirmClear = false;
   const html =
     popover?.kind === "menu"
       ? renderMenu(state)
       : popover?.kind === "tabMenu" && state.tabs.some((t) => t.id === popover.tabId)
         ? renderTabMenu(state, popover.tabId)
-        : "";
+        : popover?.kind === "bookmarks"
+          ? renderBookmarks(state)
+          : popover?.kind === "history"
+            ? renderHistory(state)
+            : "";
   if (!html) {
     rootEl.innerHTML = "";
+    renderedHtml = "";
     open = false;
     return;
   }
-  rootEl.innerHTML = html;
   open = true;
+  if (html === renderedHtml) return;
+  // 一覧を描き直しても、スクロールの位置は保つ(× で消したとき)
+  const scroll = rootEl.querySelector(".panel-body")?.scrollTop ?? 0;
+  rootEl.innerHTML = html;
+  renderedHtml = html;
+  const body = rootEl.querySelector(".panel-body");
+  if (body) body.scrollTop = scroll;
   // 窓が隠れている間も、大きさは測れる(レイアウトは描かなくても計算される)
   const box = rootEl.firstElementChild!.getBoundingClientRect();
   send("popover/size", { w: Math.ceil(box.width), h: Math.ceil(box.height) }).catch((e) => console.error(e));
 }
 
 onState(render);
+installFaviconFallback(rootEl);
 
 /** 閉じる依頼を送る */
 async function close(): Promise<void> {
@@ -92,9 +163,19 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") report(close());
 });
 
-/** 項目を押したときの依頼 */
-function commandFor(command: string, tabId: number): Promise<Response> | undefined {
+/** 項目を押したときの依頼(押したあと、メニューを閉じるもの) */
+function commandFor(command: string, tabId: number, el: HTMLElement): Promise<Response> | undefined {
   switch (command) {
+    case "home":
+      return send("view", { name: "home" });
+    case "bookmarks":
+      return send("popover/open", { kind: "bookmarks" });
+    case "history":
+      return send("popover/open", { kind: "history" });
+    case "open":
+      return send("navigate", { input: el.dataset.url! });
+    case "tab-bookmark":
+      return send("bookmark/toggle", { tab: tabId });
     case "workspaces":
       return send("screen", { name: "workspaces" });
     case "new-tab":
@@ -122,9 +203,27 @@ document.addEventListener("click", (e) => {
   const el = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-command]");
   if (!el || el.disabled) return;
   const command = el.dataset.command!;
+  // 一覧の中の操作(消す)は、一覧を閉じずに続けて押せるようにする
+  switch (command) {
+    case "bookmark-delete":
+      report(send("bookmark/delete", { id: Number(el.dataset.id) }));
+      return;
+    case "history-delete":
+      report(send("history/delete", { id: Number(el.dataset.id) }));
+      return;
+    case "history-clear":
+      if (confirmClear) {
+        confirmClear = false;
+        report(send("history/clear"));
+      } else {
+        confirmClear = true;
+        if (latest) render(latest);
+      }
+      return;
+  }
   const tabId = Number(el.closest<HTMLElement>("[data-tab]")?.dataset.tab ?? 0);
   // 閉じてから動かす(閉じる依頼と動きの依頼が、前後しないように待つ)
-  report(close().then(() => commandFor(command, tabId)));
+  report(close().then(() => commandFor(command, tabId, el)));
 });
 
 // メニューでは、右クリックのメニューを出さない

@@ -5,7 +5,10 @@ use cef::*;
 use std::path::PathBuf;
 
 pub mod app;
+pub mod bookmarks;
 pub mod client;
+pub mod history;
+pub mod home;
 pub mod inject;
 pub mod keyboard;
 pub mod navigation;
@@ -49,7 +52,7 @@ pub fn load_cef() -> Library {
 }
 
 /// プロフィールのデータ(Cookie・キャッシュなど)の置き場所。リポジトリの外に置く
-fn profile_dir() -> Option<PathBuf> {
+pub(crate) fn profile_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(target_os = "macos")]
@@ -82,6 +85,8 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     // 保存していた設定・ワークスペース・タブを読み込む(窓は、メッセージループの中で、この値から作る)
     let loaded = store::open(&root);
     state::apply_settings(&loaded.settings);
+    bookmarks::restore(loaded.bookmarks);
+    history::restore(loaded.history, loaded.last_history_id);
     tabs::restore(loaded.session);
     let settings = Settings {
         no_sandbox: !cfg!(feature = "sandbox") as _,

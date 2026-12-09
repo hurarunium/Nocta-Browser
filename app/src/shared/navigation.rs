@@ -93,9 +93,12 @@ pub fn navigate(input: &str) {
 
 pub fn go_back() {
     let Some(tab) = state::active_tab() else { return };
-    // 設定を開いているときの「戻る」は、設定を閉じてページへ戻る
-    if tab.view == TabView::Settings {
+    // 設定・ホームを開いているときの「戻る」は、閉じてページへ戻る(ホームは、戻る先のページがあるときだけ)
+    if tab.view == TabView::Settings || (tab.view == TabView::Home && !tab.is_blank()) {
         set_view(TabView::Web);
+        return;
+    }
+    if tab.view != TabView::Web {
         return;
     }
     if let Some(page) = page() {
@@ -119,13 +122,13 @@ pub fn reload() {
     }
 }
 
-/// いまのタブに出すもの(ページか設定か)を変える。ワークスペースの画面は閉じる
+/// いまのタブに出すもの(ページ・設定・ホーム)を変える。ワークスペースの画面は閉じる
 pub fn set_view(view: TabView) {
     let Some(tab) = state::active_tab() else { return };
     state::with_model(|m| m.screen = None);
     state::update_tab(tab.id, |tab| tab.view = view);
     window::sync_pages();
     state::broadcast();
-    // 出したもの(ページか設定)に、キーの入力を移す
+    // 出したもの(ページ・設定・ホーム)に、キーの入力を移す
     window::focus_content();
 }

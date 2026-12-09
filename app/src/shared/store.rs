@@ -1,9 +1,11 @@
-//! 保存(設計書「保存」)。プロフィールのフォルダの nocta.sqlite に、ワークスペースとタブ・設定を置く。
-//! Phase 3 では、ワークスペースとタブ(URL・タイトル・ファビコンと並び順だけ)と、設定のキーと値。
-//! ブックマーク・履歴などの表は、それぞれの Phase で足す。
+//! 保存(設計書「保存」)。プロフィールのフォルダの nocta.sqlite に、次を置く。
+//! - ワークスペースとタブ(URL・タイトル・ファビコンと並び順だけ。Phase 3)
+//! - 設定のキーと値(Phase 3)
+//! - ブックマーク(タイトル・URL・並び順)と、履歴(URL・タイトル・見た時刻。Phase 4)
 //!
 //! 読むのは起動したときに1回だけ(本体のスレッド)。書くのは専用のスレッドで行い、UIのスレッドを止めない。
-//! 書き込みの依頼が続けて来たら、ワークスペースとタブは最後のものだけを書く。
+//! 書き込みの依頼が続けて来たら、ワークスペースとタブ・ブックマークは最後のものだけを書き、
+//! 履歴は来た順に書く(足す・タイトルを変える・消すの順を守るため)。
 
 use rusqlite::{Connection, params};
 use std::path::Path;
@@ -12,7 +14,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 /// 表の形の版。形を変えたら上げ、migrate で古い形から移す
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
+
+/// 起動したときに読み込む履歴の数(新しい順。一覧に出すのはこの分だけ)
+pub const HISTORY_LOADED: usize = 500;
 
 /// 保存したタブ1つ
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -40,16 +45,43 @@ pub struct Session {
     pub active_workspace: usize,
 }
 
+/// 保存したブックマーク1つ(並びは、一覧の上から)
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedBookmark {
+    pub url: String,
+    pub title: String,
+}
+
+/// 履歴1件。番号は裏側が決め、そのまま表の番号にする(タイトルを変える・消すときに使う)
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    /// 見た時刻(1970年からのミリ秒)
+    pub time: i64,
+}
+
 /// 起動したときに読み込んだもの
 #[derive(Debug, Default)]
 pub struct Loaded {
     pub session: Option<Session>,
     pub settings: Vec<(String, String)>,
+    pub bookmarks: Vec<SavedBookmark>,
+    /// 新しい順に、HISTORY_LOADED 件まで
+    pub history: Vec<HistoryEntry>,
+    /// 履歴の表で、いちばん大きい番号(次の番号はこれより大きくする)
+    pub last_history_id: i64,
 }
 
 enum Job {
     Session(Session),
     Setting(String, String),
+    Bookmarks(Vec<SavedBookmark>),
+    AddHistory(HistoryEntry),
+    HistoryTitle(i64, String),
+    DeleteHistory(i64),
+    ClearHistory,
 }
 
 struct Writer {
@@ -113,11 +145,47 @@ pub fn save_setting(key: &str, value: &str) {
     send(Job::Setting(key.to_string(), value.to_string()));
 }
 
+/// ブックマークの一覧を、まるごと保存する
+pub fn save_bookmarks(bookmarks: Vec<SavedBookmark>) {
+    send(Job::Bookmarks(bookmarks));
+}
+
+/// 履歴を1件足す
+pub fn add_history(entry: HistoryEntry) {
+    send(Job::AddHistory(entry));
+}
+
+/// 履歴のタイトルを変える(ページのタイトルは、開いたあとに届くため)
+pub fn set_history_title(id: i64, title: &str) {
+    send(Job::HistoryTitle(id, title.to_string()));
+}
+
+/// 履歴を1件消す
+pub fn delete_history(id: i64) {
+    send(Job::DeleteHistory(id));
+}
+
+/// 履歴をすべて消す
+pub fn clear_history() {
+    send(Job::ClearHistory);
+}
+
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version >= SCHEMA_VERSION {
         return Ok(());
     }
+    if version < 1 {
+        migrate_v1(conn)?;
+    }
+    if version < 2 {
+        migrate_v2(conn)?;
+    }
+    Ok(())
+}
+
+/// 版1: 設定・ワークスペース・タブ(Phase 3)
+fn migrate_v1(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "BEGIN;
          CREATE TABLE IF NOT EXISTS settings (
@@ -139,6 +207,26 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              PRIMARY KEY (workspace, position)
          );
          PRAGMA user_version = 1;
+         COMMIT;",
+    )
+}
+
+/// 版2: ブックマークと履歴(Phase 4)
+fn migrate_v2(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS bookmarks (
+             position INTEGER PRIMARY KEY,
+             url      TEXT NOT NULL,
+             title    TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS history (
+             id         INTEGER PRIMARY KEY,
+             url        TEXT NOT NULL,
+             title      TEXT NOT NULL,
+             visited_at INTEGER NOT NULL
+         );
+         PRAGMA user_version = 2;
          COMMIT;",
     )
 }
@@ -177,7 +265,21 @@ fn load(conn: &Connection) -> rusqlite::Result<Loaded> {
     }
 
     let session = (!workspaces.is_empty()).then_some(Session { workspaces, active_workspace });
-    Ok(Loaded { session, settings })
+
+    let mut stmt = conn.prepare("SELECT url, title FROM bookmarks ORDER BY position")?;
+    let bookmarks = stmt
+        .query_map([], |row| Ok(SavedBookmark { url: row.get(0)?, title: row.get(1)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut stmt = conn.prepare("SELECT id, url, title, visited_at FROM history ORDER BY id DESC LIMIT ?1")?;
+    let history = stmt
+        .query_map([HISTORY_LOADED as i64], |row| {
+            Ok(HistoryEntry { id: row.get(0)?, url: row.get(1)?, title: row.get(2)?, time: row.get(3)? })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let last_history_id: i64 = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM history", [], |row| row.get(0))?;
+
+    Ok(Loaded { session, settings, bookmarks, history, last_history_id })
 }
 
 fn write_session(conn: &mut Connection, session: &Session) -> rusqlite::Result<()> {
@@ -213,22 +315,72 @@ fn write_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<
     Ok(())
 }
 
+fn write_bookmarks(conn: &mut Connection, bookmarks: &[SavedBookmark]) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM bookmarks", [])?;
+    for (i, b) in bookmarks.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO bookmarks (position, url, title) VALUES (?1, ?2, ?3)",
+            params![i as i64, b.url, b.title],
+        )?;
+    }
+    tx.commit()
+}
+
+/// 履歴の依頼を1つ書く
+fn write_history(conn: &Connection, job: &Job) -> rusqlite::Result<()> {
+    match job {
+        Job::AddHistory(e) => conn.execute(
+            "INSERT OR REPLACE INTO history (id, url, title, visited_at) VALUES (?1, ?2, ?3, ?4)",
+            params![e.id, e.url, e.title, e.time],
+        )?,
+        Job::HistoryTitle(id, title) => conn.execute("UPDATE history SET title = ?2 WHERE id = ?1", params![id, title])?,
+        Job::DeleteHistory(id) => conn.execute("DELETE FROM history WHERE id = ?1", params![id])?,
+        Job::ClearHistory => conn.execute("DELETE FROM history", [])?,
+        _ => 0,
+    };
+    Ok(())
+}
+
 fn write_loop(mut conn: Connection, receiver: Receiver<Job>) {
     // 依頼が来るのを待ち、そのとき溜まっている分をまとめて書く
     while let Ok(first) = receiver.recv() {
         let mut session = None;
+        let mut bookmarks = None;
         let mut settings = Vec::new();
+        let mut history = Vec::new();
         for job in std::iter::once(first).chain(receiver.try_iter()) {
             match job {
-                // ワークスペースとタブは、最後のものだけでよい
+                // ワークスペースとタブ・ブックマークは、最後のものだけでよい
                 Job::Session(s) => session = Some(s),
+                Job::Bookmarks(b) => bookmarks = Some(b),
                 Job::Setting(key, value) => settings.push((key, value)),
+                // 履歴は、来た順に書く
+                other => history.push(other),
             }
         }
         for (key, value) in settings {
             if let Err(e) = write_setting(&conn, &key, &value) {
                 eprintln!("設定を保存できませんでした({key}): {e}");
             }
+        }
+        if !history.is_empty() {
+            // まとめて1つの書き込みにする(1件ずつだと、ページを開くたびにディスクへ書きに行くため)
+            let result = conn.execute_batch("BEGIN").and_then(|_| {
+                for job in &history {
+                    write_history(&conn, job)?;
+                }
+                conn.execute_batch("COMMIT")
+            });
+            if let Err(e) = result {
+                let _ = conn.execute_batch("ROLLBACK");
+                eprintln!("履歴を保存できませんでした: {e}");
+            }
+        }
+        if let Some(bookmarks) = bookmarks
+            && let Err(e) = write_bookmarks(&mut conn, &bookmarks)
+        {
+            eprintln!("ブックマークを保存できませんでした: {e}");
         }
         if let Some(session) = session
             && let Err(e) = write_session(&mut conn, &session)

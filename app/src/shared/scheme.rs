@@ -4,6 +4,9 @@
 //! - app://ui/top.html などは、ui/dist の中身(ビルドのときに埋め込む)を返す
 //! - app://ui/ipc/... は、画面から裏側への依頼(行き)として扱う
 
+use super::bookmarks;
+use super::history;
+use super::home;
 use super::navigation;
 use super::state::{self, PopoverKind, Screen, TabView, Theme};
 use super::tabs;
@@ -48,6 +51,8 @@ fn mime_of(path: &str) -> &'static str {
         Some("css") => "text/css",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
         Some("json") => "application/json",
         _ => "application/octet-stream",
     }
@@ -123,11 +128,12 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
         "back" => ui_thread::post(navigation::go_back),
         "forward" => ui_thread::post(navigation::go_forward),
         "reload" => ui_thread::post(navigation::reload),
-        // いまのタブに出すもの(web・settings)
+        // いまのタブに出すもの(web・settings・home)
         "view" => {
             let view = match query_value(query, "name").as_deref() {
                 Some("web") => TabView::Web,
                 Some("settings") => TabView::Settings,
+                Some("home") => TabView::Home,
                 _ => return Reply::error(400, "name が違います"),
             };
             ui_thread::post(move || navigation::set_view(view));
@@ -148,13 +154,17 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
         }
         // メニューの窓に部品を開く(x・y は、窓の中の座標。上の帯は窓の左上にあるので、上の帯の座標と同じ)
         // from=side のときは、左の帯の中の座標なので、窓の中の座標に直す(左の帯は上の帯の下にある)
+        // ブックマーク・履歴の一覧は、位置を送らない(ページの場所の左上に出す。完成図のパネルと同じ)
         "popover/open" => {
             let Some(kind) = query_value(query, "kind").as_deref().and_then(PopoverKind::parse) else {
                 return Reply::error(400, "kind が違います");
             };
-            let (x, mut y) = (number(query, "x").unwrap_or(0), number(query, "y").unwrap_or(0));
+            let (mut x, mut y) = (number(query, "x").unwrap_or(0), number(query, "y").unwrap_or(0));
             if query_value(query, "from").as_deref() == Some("side") {
                 y += window::TOP_HEIGHT;
+            }
+            if matches!(kind, PopoverKind::Bookmarks | PopoverKind::History) {
+                (x, y) = (state::side_width(), window::TOP_HEIGHT);
             }
             let tab = id(query, "tab").unwrap_or(0);
             ui_thread::post(move || window::open_popover(kind, x, y, tab));
@@ -196,6 +206,25 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
             let Some(index) = number(query, "index") else { return missing("index") };
             ui_thread::post(move || tabs::move_tabs(&ids, index.max(0) as usize));
         }
+        // ---- ブックマーク(P-03)・履歴(P-04)・ホーム(P-16) ----
+        // tab が無ければ、いまのタブ
+        "bookmark/toggle" => {
+            let tab = id(query, "tab").unwrap_or(0);
+            ui_thread::post(move || bookmarks::toggle(tab));
+        }
+        "bookmark/delete" => {
+            let Some(mark) = id(query, "id") else { return missing("id") };
+            ui_thread::post(move || bookmarks::delete(mark));
+        }
+        "history/delete" => {
+            let Some(entry) = query_value(query, "id").and_then(|v| v.parse::<i64>().ok()) else {
+                return missing("id");
+            };
+            ui_thread::post(move || history::delete(entry));
+        }
+        "history/clear" => ui_thread::post(history::clear),
+        // ホームの世界観の中身(home/ から、そのつど読む)
+        "home" => return Reply::json(home::info_json()),
         // ---- 画面分割(P-15) ----
         "split" => {
             let Some(tab) = id(query, "id") else { return missing("id") };
@@ -261,6 +290,13 @@ fn route(url: &str) -> Reply {
 
     if let Some(command) = path.strip_prefix("ipc/") {
         return handle_ipc(command, query);
+    }
+    // ホームの自分の絵(プロフィールのフォルダの home/ から)
+    if path == "home/picture" {
+        return match home::picture() {
+            Some((mime, body)) => Reply::ok(mime, body),
+            None => Reply::error(404, "絵がありません"),
+        };
     }
 
     let path = if path.is_empty() { "top.html" } else { path };

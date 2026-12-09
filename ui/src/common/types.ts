@@ -4,8 +4,8 @@
 export type Theme = "system" | "dark" | "light";
 export type Os = "windows" | "mac";
 
-/** タブの中に出しているもの。settings は画面のブラウザに描き、ページ用のブラウザは隠す */
-export type TabView = "web" | "settings";
+/** タブの中に出しているもの。settings・home は画面のブラウザに描き、ページ用のブラウザは隠す */
+export type TabView = "web" | "settings" | "home";
 
 export interface TabState {
   id: number;
@@ -31,10 +31,46 @@ export interface WorkspaceState {
   tabTitles: string[];
 }
 
-/** メニューの窓に出している部品。tabMenu はタブの右クリックのメニュー(tabId のタブについて) */
+/**
+ * メニューの窓に出している部品。tabMenu はタブの右クリックのメニュー(tabId のタブについて)、
+ * bookmarks・history はブックマークと履歴の一覧
+ */
 export interface PopoverState {
-  kind: "menu" | "tabMenu";
+  kind: "menu" | "tabMenu" | "bookmarks" | "history";
   tabId: number;
+}
+
+/** ブックマーク1つ(並びは一覧の上から。番号は起動している間だけのもの) */
+export interface Bookmark {
+  id: number;
+  url: string;
+  title: string;
+}
+
+/** 履歴1件 */
+export interface HistoryEntry {
+  id: number;
+  url: string;
+  /** まだタイトルが届いていなければ空 */
+  title: string;
+  /** 見た時刻(1970年からのミリ秒) */
+  time: number;
+}
+
+/** ホームの世界観の中身。プロフィールのフォルダの home/home.json から読む(完成図の HomePack と同じ形) */
+export interface HomePack {
+  /** 世界の名前 */
+  name: string;
+  /** 日付の横に出す小さな印(その世界の暦など) */
+  era: string;
+  /** 時計の下に、日替わりで出す一言 */
+  words: string[];
+}
+
+/** app://ui/ipc/home の答え。picture は自分の絵の版(変わったら読み直すための数。無ければ null) */
+export interface HomeInfo {
+  pack: HomePack | null;
+  picture: number | null;
 }
 
 /** ページの場所いっぱいに出す、タブに属さない画面 */
@@ -59,6 +95,10 @@ export interface AppState {
   /** 閉じたタブを開き直せるか */
   canReopenTab: boolean;
   popover: PopoverState | null;
+  /** ブックマーク(新しく入れたものが上) */
+  bookmarks: Bookmark[];
+  /** 履歴(新しい順)。履歴の一覧を開いているときだけ入る */
+  history: HistoryEntry[];
   /** 左の帯の幅(CSSのpx) */
   sideWidth: number;
   version: { app: string; cef: string };

@@ -1,6 +1,6 @@
 // 上の帯(窓の幅いっぱいの画面用のブラウザ)のスクリプト。完成図(src/mockup/main.ts)の上の帯を、本物に移したもの。
 // 状態は裏側から受け取り(onState)、操作は依頼として裏側へ送る(send)。
-// いまのタブ(分割中は焦点のある側)について、移動・検索・戻る・進む・再読み込み・メニューを扱う。
+// いまのタブ(分割中は焦点のある側)について、移動・検索・戻る・進む・再読み込み・ブックマーク(星)・メニューを扱う。
 
 import "../common/base.css";
 import "./top.css";
@@ -39,6 +39,8 @@ toolbarEl.innerHTML = `
   </div>
   <form class="address" autocomplete="off">
     <input name="q" placeholder="検索するか、URLを入力" spellcheck="false" aria-label="アドレスバー" />
+    <button type="button" class="addr-btn star" data-action="bookmark" title="ブックマークに入れる"
+      aria-label="ブックマークに入れる" aria-pressed="false" hidden>${icon("star")}</button>
     <span class="gesture-bubble" aria-live="polite"></span>
   </form>
   ${
@@ -61,6 +63,7 @@ const reloadEl = toolbarEl.querySelector<HTMLButtonElement>('[data-action="reloa
 const formEl = toolbarEl.querySelector<HTMLFormElement>(".address")!;
 const inputEl = formEl.querySelector<HTMLInputElement>("input")!;
 const bubbleEl = formEl.querySelector<HTMLElement>(".gesture-bubble")!;
+const starEl = formEl.querySelector<HTMLButtonElement>(".star")!;
 const progressEl = toolbarEl.querySelector<HTMLElement>(".progress")!;
 const maximizeEl = toolbarEl.querySelector<HTMLButtonElement>(".win-btn.maximize");
 
@@ -89,6 +92,14 @@ function render(): void {
   // 全画面では信号機が隠れるので、その空きも消す
   document.body.classList.toggle("fullscreen", state.fullscreen);
   progressEl.classList.toggle("loading", !!tab?.loading);
+  // 星は、Webのページを出しているときだけ(空白のページ・ホーム・設定には出さない)
+  const markable = !!tab && tab.view === "web" && /^(https?|file):/i.test(tab.url);
+  const bookmarked = markable && state.bookmarks.some((b) => b.url === tab!.url);
+  starEl.hidden = !markable;
+  starEl.classList.toggle("on", bookmarked);
+  starEl.title = bookmarked ? "ブックマークから外す" : "ブックマークに入れる";
+  starEl.setAttribute("aria-label", starEl.title);
+  starEl.setAttribute("aria-pressed", String(bookmarked));
   // 打っている途中(この帯に焦点があり、同じタブのまま)でなければ、いまのURLを出す。
   // 焦点がページや左の帯へ移っても、この帯の中では URL欄が選ばれたまま残るので、hasFocus も見る
   const tabId = tab?.id ?? null;
@@ -129,6 +140,9 @@ document.addEventListener("click", (e) => {
       break;
     case "window":
       report(send("window", { op: target.dataset.op! }));
+      break;
+    case "bookmark":
+      report(send("bookmark/toggle"));
       break;
   }
 });
