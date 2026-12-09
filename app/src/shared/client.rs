@@ -153,10 +153,19 @@ wrap_display_handler! {
                 let url = url.map(CefString::to_string).unwrap_or_default();
                 history::on_address(self.tab_id, &url);
                 let favicon = favicon_of(&url);
+                let mut back_home = false;
                 state::update_tab(self.tab_id, |tab| {
                     tab.url = url;
                     tab.favicon = favicon;
+                    // ホームから開いたページで「戻る」と、ホームの下の空白のページに着く。そのときはホームを出し直す
+                    if tab.home_origin && tab.view == TabView::Web && tab.is_blank() {
+                        tab.view = TabView::Home;
+                        back_home = true;
+                    }
                 });
+                if back_home {
+                    window::sync_pages();
+                }
             }
         }
     }

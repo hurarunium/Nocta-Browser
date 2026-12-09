@@ -169,6 +169,8 @@ pub struct Tab {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub view: TabView,
+    /// ホームから始まったタブか。ホームの下のページは空白のページなので、戻るでそこへ着いたらホームを出し直す
+    pub home_origin: bool,
     /// ページ用のブラウザを閉じて、URL・タイトル・ファビコンだけを残しているか(眠らせたタブ。P-14)
     pub asleep: bool,
     /// このタブが最後に履歴に記録したURL(同じURLを続けて記録しないため。history.rs)
@@ -196,6 +198,7 @@ impl Tab {
             can_go_back: false,
             can_go_forward: false,
             view: if home { TabView::Home } else { TabView::Web },
+            home_origin: home,
             asleep: true,
             recorded_url: String::new(),
             history_entry: 0,
@@ -230,7 +233,8 @@ impl Tab {
             "favicon": if web { self.favicon.as_str() } else { "" },
             "loading": self.loading && web,
             "canGoBack": self.can_go_back || back_to_page,
-            "canGoForward": self.can_go_forward && web,
+            // ホームから「進む」で、戻る前のページへ行ける
+            "canGoForward": self.can_go_forward && (web || self.view == TabView::Home),
             "view": view,
             "asleep": self.asleep,
             "zoom": self.zoom,

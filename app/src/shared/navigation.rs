@@ -107,9 +107,14 @@ pub fn go_back() {
 }
 
 pub fn go_forward() {
-    if state::active_tab().is_some_and(|tab| tab.view == TabView::Web)
-        && let Some(page) = page()
-    {
+    let Some(tab) = state::active_tab() else { return };
+    // 戻ってホームを出しているときの「進む」は、ページに切り替えてから進む
+    if tab.view == TabView::Home && tab.can_go_forward {
+        set_view(TabView::Web);
+    } else if tab.view != TabView::Web {
+        return;
+    }
+    if let Some(page) = page() {
         page.go_forward();
     }
 }

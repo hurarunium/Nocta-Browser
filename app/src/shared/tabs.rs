@@ -69,6 +69,7 @@ pub fn restore(session: Option<Session>) {
             let tab_id = m.alloc_tab_id();
             let mut tab = Tab::new(tab_id, NEW_TAB_URL);
             tab.view = TabView::Home;
+            tab.home_origin = true;
             m.tabs.push(tab);
             if let Some(w) = m.workspace_mut() {
                 let at = w.tabs.iter().position(|t| *t == w.active_tab).map_or(w.tabs.len(), |i| i + 1);
