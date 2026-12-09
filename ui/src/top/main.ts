@@ -16,6 +16,8 @@ const IS_MAC = /Mac/i.test(navigator.userAgent);
 const toolbarEl = document.getElementById("toolbar")!;
 
 let state: AppState | null = null;
+/** URL欄に出しているタブ(タブが変わったら、打ちかけでも書き換える) */
+let shownTabId: number | null = null;
 
 function activeTab(): TabState | undefined {
   return state?.tabs.find((t) => t.id === state!.activeTabId);
@@ -65,7 +67,12 @@ const maximizeEl = toolbarEl.querySelector<HTMLButtonElement>(".win-btn.maximize
 /** URL欄に出す文字。Webのページでないとき(設定・ワークスペースの画面・空白のページ)は空にする */
 function addressOf(tab: TabState | undefined): string {
   if (!tab || state?.screen || tab.view !== "web" || tab.url === "about:blank") return "";
-  return tab.url;
+  // 日本語などの %E3%83… は、読める文字に戻して出す(壊れた並びのときは、そのまま)
+  try {
+    return decodeURI(tab.url);
+  } catch {
+    return tab.url;
+  }
 }
 
 function render(): void {
@@ -80,7 +87,15 @@ function render(): void {
   reloadEl.disabled = tab?.view !== "web";
   logoEl.classList.toggle("on", state.popover?.kind === "menu");
   progressEl.classList.toggle("loading", !!tab?.loading);
-  if (document.activeElement !== inputEl) inputEl.value = addressOf(tab);
+  // 打っている途中(この帯に焦点があり、同じタブのまま)でなければ、いまのURLを出す。
+  // 焦点がページや左の帯へ移っても、この帯の中では URL欄が選ばれたまま残るので、hasFocus も見る
+  const tabId = tab?.id ?? null;
+  const typing = document.hasFocus() && document.activeElement === inputEl && tabId === shownTabId;
+  if (!typing) {
+    inputEl.value = addressOf(tab);
+    if (document.activeElement === inputEl && !document.hasFocus()) inputEl.blur();
+  }
+  shownTabId = tabId;
   if (maximizeEl) {
     maximizeEl.innerHTML = state.maximized ? RESTORE_ICON : MAXIMIZE_ICON;
     maximizeEl.title = state.maximized ? "元に戻す" : "最大化";
@@ -122,6 +137,12 @@ formEl.addEventListener("submit", (e) => {
   if (!input) return;
   inputEl.blur();
   report(send("navigate", { input }));
+});
+
+// ほかの場所(ページ・左の帯)へ焦点が移ったら、打ちかけの文字を捨てて、いまのURLに戻す
+window.addEventListener("blur", () => {
+  inputEl.blur();
+  render();
 });
 
 // URL欄を押したら、全体を選ぶ(打ち直しやすくする)
