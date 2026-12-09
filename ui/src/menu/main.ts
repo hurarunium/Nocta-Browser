@@ -3,7 +3,8 @@
 // 裏側は、その大きさでメニューの窓を見せ、焦点を移す。外を押すと焦点が外れるので閉じる(関門3)。
 // 部品: ロゴのメニュー(menu)、タブの右クリックのメニュー(tabMenu)、ブックマークと履歴の一覧(bookmarks・history)、
 // 倍率(zoom。上の帯の虫眼鏡から)、ページからの許可を尋ねる部品(permission。裏側が開く)、
-// ダウンロードの一覧(downloads)、更新の知らせ(update。左の帯の「更新があります」から)。
+// ダウンロードの一覧(downloads)、更新の知らせ(update。左の帯の「更新があります」から)、
+// 止めた広告・追跡(shield。URL欄の盾から)。
 
 import "../common/base.css";
 import "./menu.css";
@@ -143,6 +144,29 @@ function renderUpdate(state: AppState): string {
   </div>`;
 }
 
+// ---- 盾の部品(URL欄の盾から。止めた広告・追跡と、サイトの例外。完成図と同じ) ----
+
+function renderShield(state: AppState): string {
+  const s = state.shield;
+  if (!s) return "";
+  const note = s.off
+    ? `<p class="note">このサイトでは止めていません</p>`
+    : !s.ready
+      ? `<p class="note">規則を読み込んでいます</p>`
+      : s.hosts.length
+        ? `<ul>${s.hosts.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>`
+        : `<p class="note">まだ何も止めていません</p>`;
+  return `<div class="popover shield-pop" role="dialog" aria-label="止めた広告・追跡">
+    <h3>${esc(s.host)} で止めたもの</h3>
+    <div class="counts">
+      <div><b>${s.off ? 0 : s.ads}</b>広告</div>
+      <div><b>${s.off ? 0 : s.trackers}</b>追跡</div>
+    </div>
+    ${note}
+    <button type="button" class="pop-btn" data-command="shield-toggle">${s.off ? "このサイトでも止める" : "このサイトでは止めない"}</button>
+  </div>`;
+}
+
 // ---- 倍率の部品(上の帯の虫眼鏡から) ----
 
 function renderZoom(state: AppState): string {
@@ -244,7 +268,9 @@ function render(state: AppState): void {
                   ? renderDownloads(state)
                   : popover?.kind === "update"
                     ? renderUpdate(state)
-                    : "";
+                    : popover?.kind === "shield"
+                      ? renderShield(state)
+                      : "";
   if (!html) {
     rootEl.innerHTML = "";
     renderedHtml = "";
@@ -348,6 +374,10 @@ document.addEventListener("click", (e) => {
     case "zoom-out":
     case "zoom-reset":
       report(send("zoom", { op: command.slice(5) }));
+      return;
+    // 止める・止めないを切り替える。部品は開いたまま、新しい状態を出す(裏側がページを読み込み直す)
+    case "shield-toggle":
+      report(send("shield/toggle"));
       return;
     // 許可の答えは、裏側が部品を閉じる
     case "permission-allow":

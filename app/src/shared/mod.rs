@@ -5,6 +5,7 @@ use cef::*;
 use std::path::PathBuf;
 
 pub mod app;
+pub mod blocker;
 pub mod bookmarks;
 pub mod client;
 pub mod downloads;
@@ -110,6 +111,9 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         }
         panic!("CEFを初期化できませんでした(終了コード {})", get_exit_code());
     }
+
+    // 広告と追跡の規則を読み込み始める(読み込み終えるまでは、何も止めない)
+    blocker::start(&root, loaded.site_exceptions);
 
     // Macでは、アプリのデリゲートとメニュー(⌘Q・⌘C など)を付ける
     #[cfg(target_os = "macos")]

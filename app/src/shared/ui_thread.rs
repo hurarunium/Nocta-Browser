@@ -31,6 +31,11 @@ pub fn post(job: impl FnOnce() + Send + 'static) {
     post_task(ThreadId::UI, Some(&mut task_of(job)));
 }
 
+/// UIのスレッドで、ms ミリ秒あとに動かす
+pub fn post_delayed(ms: i64, job: impl FnOnce() + Send + 'static) {
+    post_delayed_task(ThreadId::UI, Some(&mut task_of(job)), ms);
+}
+
 /// UIのスレッドにいれば、すぐ動かす。ほかのスレッドなら、UIのスレッドへ回す
 pub fn run(job: impl FnOnce() + Send + 'static) {
     if currently_on(ThreadId::UI) != 0 {

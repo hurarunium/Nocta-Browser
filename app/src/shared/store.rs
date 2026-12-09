@@ -2,6 +2,7 @@
 //! - ワークスペースとタブ(URL・タイトル・ファビコンと並び順だけ。Phase 3)
 //! - 設定のキーと値(Phase 3)
 //! - ブックマーク(タイトル・URL・並び順)と、履歴(URL・タイトル・見た時刻。Phase 4)
+//! - 広告と追跡を止めないサイト(ホスト名。Phase 7)
 //!
 //! 読むのは起動したときに1回だけ(本体のスレッド)。書くのは専用のスレッドで行い、UIのスレッドを止めない。
 //! 書き込みの依頼が続けて来たら、ワークスペースとタブ・ブックマークは最後のものだけを書き、
@@ -14,7 +15,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 /// 表の形の版。形を変えたら上げ、migrate で古い形から移す
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 /// 起動したときに読み込む履歴の数(新しい順。一覧に出すのはこの分だけ)
 pub const HISTORY_LOADED: usize = 500;
@@ -72,12 +73,15 @@ pub struct Loaded {
     pub history: Vec<HistoryEntry>,
     /// 履歴の表で、いちばん大きい番号(次の番号はこれより大きくする)
     pub last_history_id: i64,
+    /// 広告と追跡を止めないサイト(ホスト名)
+    pub site_exceptions: Vec<String>,
 }
 
 enum Job {
     Session(Session),
     Setting(String, String),
     Bookmarks(Vec<SavedBookmark>),
+    SiteExceptions(Vec<String>),
     AddHistory(HistoryEntry),
     HistoryTitle(i64, String),
     HistoryUrl(i64, String),
@@ -151,6 +155,11 @@ pub fn save_bookmarks(bookmarks: Vec<SavedBookmark>) {
     send(Job::Bookmarks(bookmarks));
 }
 
+/// 広告と追跡を止めないサイトの一覧を、まるごと保存する
+pub fn save_site_exceptions(hosts: Vec<String>) {
+    send(Job::SiteExceptions(hosts));
+}
+
 /// 履歴を1件足す
 pub fn add_history(entry: HistoryEntry) {
     send(Job::AddHistory(entry));
@@ -186,6 +195,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     }
     if version < 2 {
         migrate_v2(conn)?;
+    }
+    if version < 3 {
+        migrate_v3(conn)?;
     }
     Ok(())
 }
@@ -233,6 +245,18 @@ fn migrate_v2(conn: &Connection) -> rusqlite::Result<()> {
              visited_at INTEGER NOT NULL
          );
          PRAGMA user_version = 2;
+         COMMIT;",
+    )
+}
+
+/// 版3: 広告と追跡を止めないサイト(Phase 7)
+fn migrate_v3(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "BEGIN;
+         CREATE TABLE IF NOT EXISTS site_exceptions (
+             host TEXT PRIMARY KEY
+         );
+         PRAGMA user_version = 3;
          COMMIT;",
     )
 }
@@ -285,7 +309,10 @@ fn load(conn: &Connection) -> rusqlite::Result<Loaded> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let last_history_id: i64 = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM history", [], |row| row.get(0))?;
 
-    Ok(Loaded { session, settings, bookmarks, history, last_history_id })
+    let mut stmt = conn.prepare("SELECT host FROM site_exceptions ORDER BY host")?;
+    let site_exceptions = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+
+    Ok(Loaded { session, settings, bookmarks, history, last_history_id, site_exceptions })
 }
 
 fn write_session(conn: &mut Connection, session: &Session) -> rusqlite::Result<()> {
@@ -321,6 +348,15 @@ fn write_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<
     Ok(())
 }
 
+fn write_site_exceptions(conn: &mut Connection, hosts: &[String]) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM site_exceptions", [])?;
+    for host in hosts {
+        tx.execute("INSERT OR IGNORE INTO site_exceptions (host) VALUES (?1)", params![host])?;
+    }
+    tx.commit()
+}
+
 fn write_bookmarks(conn: &mut Connection, bookmarks: &[SavedBookmark]) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM bookmarks", [])?;
@@ -354,6 +390,7 @@ fn write_loop(mut conn: Connection, receiver: Receiver<Job>) {
     while let Ok(first) = receiver.recv() {
         let mut session = None;
         let mut bookmarks = None;
+        let mut exceptions = None;
         let mut settings = Vec::new();
         let mut history = Vec::new();
         for job in std::iter::once(first).chain(receiver.try_iter()) {
@@ -361,6 +398,7 @@ fn write_loop(mut conn: Connection, receiver: Receiver<Job>) {
                 // ワークスペースとタブ・ブックマークは、最後のものだけでよい
                 Job::Session(s) => session = Some(s),
                 Job::Bookmarks(b) => bookmarks = Some(b),
+                Job::SiteExceptions(h) => exceptions = Some(h),
                 Job::Setting(key, value) => settings.push((key, value)),
                 // 履歴は、来た順に書く
                 other => history.push(other),
@@ -388,6 +426,11 @@ fn write_loop(mut conn: Connection, receiver: Receiver<Job>) {
             && let Err(e) = write_bookmarks(&mut conn, &bookmarks)
         {
             eprintln!("ブックマークを保存できませんでした: {e}");
+        }
+        if let Some(hosts) = exceptions
+            && let Err(e) = write_site_exceptions(&mut conn, &hosts)
+        {
+            eprintln!("止めないサイトを保存できませんでした: {e}");
         }
         if let Some(session) = session
             && let Err(e) = write_session(&mut conn, &session)

@@ -1,9 +1,10 @@
 //! ブラウザごとの出来事(作られた・閉じた・タイトルが変わった・読み込みの状態 など)を受け取る。
 //! どれもUIのスレッドで呼ばれる。
 
+use super::blocker;
 use super::downloads;
 use super::history;
-use super::inject::GESTURE_MESSAGE;
+use super::inject::{COSMETIC_MESSAGE, GESTURE_MESSAGE};
 use super::keyboard::AppKeyboardHandler;
 use super::navigation;
 use super::permissions;
@@ -54,6 +55,11 @@ wrap_client! {
             (self.role == Role::Page).then(|| NoctaPermissionHandler::new(self.tab_id))
         }
 
+        fn request_handler(&self) -> Option<RequestHandler> {
+            // 広告と追跡は、ページ用のブラウザの通信でだけ止める(画面の app:// は見ない)
+            (self.role == Role::Page).then(|| NoctaRequestHandler::new(self.tab_id))
+        }
+
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(NoctaFocusHandler::new(self.role, self.tab_id))
         }
@@ -65,8 +71,8 @@ wrap_client! {
 
         fn on_process_message_received(
             &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
             _source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> ::std::os::raw::c_int {
@@ -74,17 +80,65 @@ wrap_client! {
             // ジェスチャーは、どのサイトから来ても同じ動きなので、送り元のURLは見ない
             // (サイトで扱いを変えるパスワードの保存・入力(Phase 8)は、Frame::url() で送り元を見る)
             let Some(message) = message else { return 0 };
-            if self.role != Role::Page || CefString::from(&message.name()).to_string() != GESTURE_MESSAGE {
+            if self.role != Role::Page {
                 return 0;
             }
-            let dirs = message
+            let name = CefString::from(&message.name()).to_string();
+            let text = message
                 .argument_list()
                 .map(|args| CefString::from(&args.string(0)).to_string())
                 .unwrap_or_default();
-            run_gesture(&dirs);
-            1
+            if name == GESTURE_MESSAGE {
+                run_gesture(&text);
+                return 1;
+            }
+            if name == COSMETIC_MESSAGE {
+                // どのサイトかは、ページが名乗るものではなく、Chromium が知っているフレームの URL で決める
+                if let Some(frame) = frame {
+                    let page_url = browser
+                        .and_then(|b| b.main_frame())
+                        .map(|f| CefString::from(&f.url()).to_string())
+                        .unwrap_or_default();
+                    hide_elements(frame, &page_url, &text);
+                }
+                return 1;
+            }
+            0
         }
     }
+}
+
+/// 一度に受け取る class・id の数の上限(ページが大きすぎるものを送っても、重くしない)
+const COSMETIC_LIMIT: usize = 2000;
+
+/// 差し込んだスクリプトから届いた {"first":真偽,"c":[class…],"i":[id…]}(inject.rs)の、文字の並びを取り出す
+fn strings_of(value: &serde_json::Value, key: &str) -> Vec<String> {
+    value
+        .get(key)
+        .and_then(|v| v.as_array())
+        .map(|list| list.iter().filter_map(|v| v.as_str()).take(COSMETIC_LIMIT).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// 要素を隠す規則の CSS を作り、そのフレームに差し込む(設計書「広告と追跡」の要素を隠す規則)
+fn hide_elements(frame: &mut Frame, page_url: &str, text: &str) {
+    let Ok(request) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    let first = request.get("first").and_then(|v| v.as_bool()).unwrap_or(false);
+    let (classes, ids) = (strings_of(&request, "c"), strings_of(&request, "i"));
+    let frame_url = CefString::from(&frame.url()).to_string();
+    let Some(css) = blocker::cosmetic_css(&frame_url, page_url, first, &classes, &ids) else {
+        return;
+    };
+    // CSS は JSON の文字列にして渡す(引用符などで、スクリプトが壊れないように)
+    let code = format!(
+        "(function (css) {{\
+           const add = () => {{ const s = document.createElement('style'); s.textContent = css;\
+             (document.head || document.documentElement).appendChild(s); }};\
+           if (document.documentElement) add(); else document.addEventListener('readystatechange', add, {{ once: true }});\
+         }})({});",
+        serde_json::Value::String(css)
+    );
+    frame.execute_java_script(Some(&CefString::from(code.as_str())), None, 0);
 }
 
 /// なぞった向きの並びを、矢印にする("UD" → "↑↓")
@@ -569,6 +623,73 @@ wrap_life_span_handler! {
                 // 閉じる途中なら、窓をもう一度閉じる。残りのブラウザに閉じるよう頼み直し、
                 // すべて閉じたら窓が閉じる
                 ui_thread::post(window::close);
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct NoctaRequestHandler {
+        tab_id: u32,
+    }
+
+    impl RequestHandler {
+        // IO のスレッドで、通信ごとに呼ばれる。止めるかどうかは、次の on_before_resource_load で決める
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            is_navigation: ::std::os::raw::c_int,
+            _is_download: ::std::os::raw::c_int,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            // タブのいちばん上のページが移るときは、止めた数を0に戻す
+            if is_navigation != 0 && frame.is_some_and(|f| f.is_main() != 0) {
+                blocker::reset(self.tab_id);
+            }
+            Some(NoctaResourceRequestHandler::new(self.tab_id))
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    struct NoctaResourceRequestHandler {
+        tab_id: u32,
+    }
+
+    impl ResourceRequestHandler {
+        // 読み込む前に、広告・追跡の規則で判定する(設計書「広告と追跡」)。
+        // cef-rs では、書かないと0(止める)が返るので、通すときは CONTINUE をはっきり返す
+        fn on_before_resource_load(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let Some(request) = request else { return ReturnValue::CONTINUE };
+            let resource_type = request.resource_type();
+            // ページそのもの(いちばん上の文書)は止めない
+            if *resource_type.as_ref() == sys::cef_resource_type_t::RT_MAIN_FRAME {
+                return ReturnValue::CONTINUE;
+            }
+            // どのサイトの中の通信かは、Chromium が知っている、いちばん上のページの URL で決める
+            let Some(page_url) = browser
+                .and_then(|b| b.main_frame())
+                .map(|f| CefString::from(&f.url()).to_string())
+            else {
+                return ReturnValue::CONTINUE;
+            };
+            let url = CefString::from(&request.url()).to_string();
+            let method = CefString::from(&request.method()).to_string();
+            match blocker::check(&url, &page_url, blocker::request_type_of(&resource_type), &method) {
+                Some(kind) => {
+                    blocker::record(self.tab_id, kind, &url);
+                    ReturnValue::CANCEL
+                }
+                None => ReturnValue::CONTINUE,
             }
         }
     }

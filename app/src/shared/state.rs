@@ -2,6 +2,7 @@
 //! 画面(上の帯・左の帯・画面・メニュー)は表示と依頼だけを持ち、裏側が状態を変えるたびに、まとめて1つのJSONで送る(帰り)。
 //! タブ・ワークスペースを変える手順は tabs.rs。ここは値の置き場と、画面への送り。
 
+use super::blocker;
 use super::bookmarks;
 use super::downloads;
 use super::history;
@@ -117,6 +118,8 @@ pub enum PopoverKind {
     Update,
     /// ページからの許可を尋ねる部品(P-18。permissions.rs)
     Permission,
+    /// 止めた広告・追跡の部品(URL欄の盾から。P-08・P-13。blocker.rs)
+    Shield,
 }
 
 impl PopoverKind {
@@ -129,6 +132,7 @@ impl PopoverKind {
             "zoom" => Some(Self::Zoom),
             "downloads" => Some(Self::Downloads),
             "update" => Some(Self::Update),
+            "shield" => Some(Self::Shield),
             _ => None,
         }
     }
@@ -143,6 +147,7 @@ impl PopoverKind {
             Self::Downloads => "downloads",
             Self::Update => "update",
             Self::Permission => "permission",
+            Self::Shield => "shield",
         }
     }
 }
@@ -238,6 +243,8 @@ impl Tab {
             "view": view,
             "asleep": self.asleep,
             "zoom": self.zoom,
+            // 止めた広告・追跡の数と、このサイトでは止めないか(URL欄の盾。blocker.rs)
+            "blocked": blocker::tab_json(self.id, &self.url),
         })
     }
 
@@ -625,6 +632,11 @@ pub fn state_json() -> String {
                 permissions::json()
             } else {
                 serde_json::Value::Null
+            },
+            // 盾の部品の中身(開いているときだけ。いまのタブについて)
+            "shield": match (state.popover, w.and_then(|w| m.tab(w.active_tab))) {
+                (Some(p), Some(tab)) if p.kind == PopoverKind::Shield => blocker::shield_json(tab.id, &tab.url),
+                _ => serde_json::Value::Null,
             },
             "downloads": downloads::json(),
             "update": update::json(),

@@ -391,6 +391,59 @@ body {
 }
 
 /* ---- 更新の知らせ ---- */
+/* 盾の部品(止めた広告・追跡。完成図と同じ) */
+.shield-pop {
+  width: 260px;
+  padding: 14px 16px 12px;
+}
+
+.shield-pop h3 {
+  margin: 0 0 10px;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.counts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.counts div {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.counts b {
+  color: var(--accent);
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.shield-pop ul {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  color: var(--faint);
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.8;
+}
+
+.shield-pop .note {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .update-pop {
   width: 300px;
   padding: 14px 16px 12px;

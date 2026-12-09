@@ -1,5 +1,6 @@
 //! ページのプロセス(レンダラー)で、ページに小さなスクリプトを差し込む(設計書「差し込むスクリプト」)。
-//! 2026-12-06 の試作(Phase 1 の試作4)。いまはマウスのジェスチャーだけを裏側へ送る。
+//! 2026-12-06 の試作(Phase 1 の試作4)。マウスのジェスチャーと、要素を隠す規則のための
+//! ページの class・id(Phase 7)を、裏側へ送る。
 //!
 //! - ページのスクリプトより先に動く on_context_created で、送るための関数を一時的に置き、
 //!   差し込んだスクリプトが手元に取り込んだら、すぐに消す(ページのスクリプトからは呼べない)
@@ -10,6 +11,12 @@ use cef::*;
 
 /// 裏側へ送るメッセージの名前(ジェスチャー)
 pub const GESTURE_MESSAGE: &str = "nocta.gesture";
+
+/// 裏側へ送るメッセージの名前(要素を隠す規則のための、ページの class と id。blocker.rs)
+pub const COSMETIC_MESSAGE: &str = "nocta.cosmetic";
+
+/// 要素を隠す規則のために送る文字の長さの上限
+const COSMETIC_MAX_LEN: usize = 256 * 1024;
 
 /// 一時的に置く関数の名前
 const SEND_NAME: &str = "__noctaSend";
@@ -62,7 +69,7 @@ const GESTURE_SCRIPT: &str = r#"
     button = -1;
     if (dirs) {
       if (!left) suppress = true;
-      send(dirs);
+      send("gesture", dirs);
     }
   }, true);
   addEventListener("click", (e) => {
@@ -80,6 +87,42 @@ const GESTURE_SCRIPT: &str = r#"
     e.preventDefault();
     e.stopImmediatePropagation();
   }, true);
+
+  // ---- 要素を隠す規則(広告の空いた枠を消す。blocker.rs) ----
+  // ページにある class と id を集めて裏側へ送ると、裏側が当たる規則の CSS を差し込む。
+  // はじめの1回は、サイトごとの規則も頼む(first)。あとから増えた要素は、0.1秒ぶんずつまとめて送る
+  if (!/^https?:$/.test(location.protocol)) return;
+  const seenClasses = new Set(), seenIds = new Set();
+  let classes = [], ids = [], first = true, timer = 0;
+  const flush = () => {
+    timer = 0;
+    send("cosmetic", JSON.stringify({ first, c: classes.splice(0, 1000), i: ids.splice(0, 1000) }));
+    first = false;
+    if (classes.length || ids.length) timer = setTimeout(flush, 100);
+  };
+  const note = (el) => {
+    if (el.id && !seenIds.has(el.id)) { seenIds.add(el.id); ids.push(el.id); }
+    if (el.classList) for (const c of el.classList) if (!seenClasses.has(c)) { seenClasses.add(c); classes.push(c); }
+  };
+  const scan = (root) => {
+    note(root);
+    for (const el of root.querySelectorAll("[class],[id]")) note(el);
+    if (!timer && (classes.length || ids.length)) timer = setTimeout(flush, 100);
+  };
+  // サイトごとの規則は、DOM を待たずにすぐ頼む
+  flush();
+  const start = () => {
+    scan(document.documentElement);
+    new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === "attributes") note(r.target);
+        else for (const n of r.addedNodes) if (n.nodeType === 1) scan(n);
+      }
+      if (!timer && (classes.length || ids.length)) timer = setTimeout(flush, 100);
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "id"] });
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
+  else start();
 })(globalThis.__noctaSend, __MAC__);
 delete globalThis.__noctaSend;
 "#;
@@ -129,26 +172,33 @@ wrap_v8_handler! {
             _retval: Option<&mut Option<V8Value>>,
             _exception: Option<&mut CefString>,
         ) -> ::std::os::raw::c_int {
-            let Some(Some(arg)) = arguments.and_then(|args| args.first()) else { return 1 };
-            if arg.is_string() == 0 {
-                return 1;
-            }
-            // 送るのは向きの並び(L・R・U・D)だけ。長すぎるものは捨てる
-            let dirs = CefString::from(&arg.string_value()).to_string();
-            if dirs.is_empty()
-                || dirs.len() > 16
-                || !dirs.chars().all(|c| matches!(c, 'L' | 'R' | 'U' | 'D'))
-            {
-                return 1;
-            }
+            // send(種類, 文字)。決まった種類だけを、形と長さを確かめてから送る
+            let string_at = |i: usize| -> Option<String> {
+                let arg = arguments.and_then(|args| args.get(i)).and_then(|a| a.as_ref())?;
+                (arg.is_string() != 0).then(|| CefString::from(&arg.string_value()).to_string())
+            };
+            let (Some(kind), Some(text)) = (string_at(0), string_at(1)) else { return 1 };
+            let name = match kind.as_str() {
+                // ジェスチャーは、向きの並び(L・R・U・D)だけ。長すぎるものは捨てる
+                "gesture"
+                    if !text.is_empty()
+                        && text.len() <= 16
+                        && text.chars().all(|c| matches!(c, 'L' | 'R' | 'U' | 'D')) =>
+                {
+                    GESTURE_MESSAGE
+                }
+                // ページの class と id(JSON)。中身は裏側で読み、長すぎるものは捨てる
+                "cosmetic" if text.len() <= COSMETIC_MAX_LEN => COSMETIC_MESSAGE,
+                _ => return 1,
+            };
             let Some(frame) = v8_context_get_current_context().and_then(|context| context.frame()) else {
                 return 1;
             };
-            let Some(mut message) = process_message_create(Some(&CefString::from(GESTURE_MESSAGE))) else {
+            let Some(mut message) = process_message_create(Some(&CefString::from(name))) else {
                 return 1;
             };
             if let Some(args) = message.argument_list() {
-                args.set_string(0, Some(&CefString::from(dirs.as_str())));
+                args.set_string(0, Some(&CefString::from(text.as_str())));
             }
             frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
             1

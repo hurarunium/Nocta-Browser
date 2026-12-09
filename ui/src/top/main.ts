@@ -38,6 +38,8 @@ toolbarEl.innerHTML = `
     <button type="button" class="nav-btn" data-action="reload" title="再読み込み" aria-label="再読み込み">${icon("reload")}</button>
   </div>
   <form class="address" autocomplete="off">
+    <button type="button" class="addr-btn shield" data-action="shield" title="止めた広告・追跡"
+      aria-label="止めた広告・追跡" hidden>${icon("shield")}<span class="count">0</span></button>
     <input name="q" placeholder="検索するか、URLを入力" spellcheck="false" aria-label="アドレスバー" />
     <button type="button" class="addr-btn zoom-chip" data-action="zoom" hidden></button>
     <button type="button" class="addr-btn star" data-action="bookmark" title="ブックマークに入れる"
@@ -68,6 +70,8 @@ const inputEl = formEl.querySelector<HTMLInputElement>("input")!;
 const bubbleEl = formEl.querySelector<HTMLElement>(".gesture-bubble")!;
 const starEl = formEl.querySelector<HTMLButtonElement>(".star")!;
 const zoomEl = formEl.querySelector<HTMLButtonElement>(".zoom-chip")!;
+const shieldEl = formEl.querySelector<HTMLButtonElement>(".shield")!;
+const shieldCountEl = shieldEl.querySelector<HTMLElement>(".count")!;
 const downloadsEl = toolbarEl.querySelector<HTMLButtonElement>(".downloads-btn")!;
 const progressEl = toolbarEl.querySelector<HTMLElement>(".progress")!;
 const maximizeEl = toolbarEl.querySelector<HTMLButtonElement>(".win-btn.maximize");
@@ -101,6 +105,18 @@ function render(): void {
   const markable = !!tab && tab.view === "web" && /^(https?|file):/i.test(tab.url);
   const bookmarked = markable && state.bookmarks.some((b) => b.url === tab!.url);
   starEl.hidden = !markable;
+  // 盾は、http(s) のページを出しているときだけ。止めないサイトでは色を落とし、数は0にする(完成図と同じ)
+  const shieldable = !!tab && tab.view === "web" && /^https?:/i.test(tab.url);
+  shieldEl.hidden = !shieldable;
+  if (shieldable) {
+    const b = tab!.blocked;
+    const count = b.off ? 0 : b.ads + b.trackers;
+    shieldCountEl.textContent = String(count);
+    shieldEl.classList.toggle("off", b.off);
+    shieldEl.title = b.off ? "このサイトでは止めていません" : `止めた広告 ${b.ads}・追跡 ${b.trackers}`;
+    shieldEl.setAttribute("aria-label", shieldEl.title);
+  }
+  shieldEl.classList.toggle("on", state.popover?.kind === "shield");
   starEl.classList.toggle("on", bookmarked);
   starEl.title = bookmarked ? "ブックマークから外す" : "ブックマークに入れる";
   starEl.setAttribute("aria-label", starEl.title);
@@ -167,6 +183,12 @@ document.addEventListener("click", (e) => {
       // 一覧(幅340)を、ボタンの真下に、右端をそろえて開く
       const r = target.getBoundingClientRect();
       report(send("popover/open", { kind: "downloads", x: Math.max(8, Math.round(r.right - 340)), y: Math.round(r.bottom + 6) }));
+      break;
+    }
+    case "shield": {
+      // 盾の部品を、盾の真下に、左端をそろえて開く
+      const r = target.getBoundingClientRect();
+      report(send("popover/open", { kind: "shield", x: Math.round(r.left), y: Math.round(r.bottom + 6) }));
       break;
     }
     case "zoom": {

@@ -21,6 +21,22 @@ export interface TabState {
   asleep: boolean;
   /** ページの倍率(百分率) */
   zoom: number;
+  /** このページで止めた広告・追跡の数と、このサイトでは止めないか(URL欄の盾) */
+  blocked: { ads: number; trackers: number; off: boolean };
+}
+
+/** 盾の部品の中身(いまのタブについて。部品を開いているときだけ届く) */
+export interface ShieldState {
+  /** ページのホスト名 */
+  host: string;
+  /** このサイトでは止めないか */
+  off: boolean;
+  ads: number;
+  trackers: number;
+  /** 止めた先のホスト名(はじめのいくつか) */
+  hosts: string[];
+  /** 規則を読み込み終えたか(終えるまでは何も止めない) */
+  ready: boolean;
 }
 
 /** ワークスペース(一覧に出す分だけ。タブの中身は、いまのワークスペースの分だけ tabs に入る) */
@@ -38,7 +54,7 @@ export interface WorkspaceState {
  * bookmarks・history はブックマークと履歴の一覧
  */
 export interface PopoverState {
-  kind: "menu" | "tabMenu" | "bookmarks" | "history" | "zoom" | "permission" | "downloads" | "update";
+  kind: "menu" | "tabMenu" | "bookmarks" | "history" | "zoom" | "permission" | "downloads" | "update" | "shield";
   tabId: number;
 }
 
@@ -143,6 +159,8 @@ export interface AppState {
   history: HistoryEntry[];
   /** 許可を尋ねているときの中身(尋ねる部品を出しているときだけ) */
   permission: PermissionRequest | null;
+  /** 盾の部品の中身(開いているときだけ) */
+  shield: ShieldState | null;
   /** ダウンロード(新しいものが先頭) */
   downloads: DownloadState[];
   /** 新しい版の知らせ(無い・「あとで」を押したら null) */

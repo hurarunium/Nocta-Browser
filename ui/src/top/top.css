@@ -238,6 +238,33 @@ body.fullscreen .traffic-space {
   color: var(--text);
 }
 
+/* 盾(URL欄の左。止めた広告・追跡の数。完成図と同じ) */
+.shield {
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  color: var(--accent);
+}
+
+.shield[hidden] {
+  display: none;
+}
+
+.shield.off {
+  color: var(--faint);
+}
+
+.shield.on {
+  background: var(--surface-2);
+}
+
+.shield .count {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
 .star.on {
   color: var(--accent);
 }

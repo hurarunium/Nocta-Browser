@@ -4,6 +4,7 @@
 //! - app://ui/top.html などは、ui/dist の中身(ビルドのときに埋め込む)を返す
 //! - app://ui/ipc/... は、画面から裏側への依頼(行き)として扱う
 
+use super::blocker;
 use super::bookmarks;
 use super::downloads;
 use super::history;
@@ -190,6 +191,15 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
             ui_thread::post(move || window::size_popover(width.max(1), height.max(1)));
         }
         "popover/close" => ui_thread::post(window::close_popover),
+        // ---- 広告と追跡(P-08・P-13) ----
+        // いまのタブのサイトで、止める・止めないを切り替え、読み込み直して効かせる
+        "shield/toggle" => ui_thread::post(|| {
+            let Some(tab) = state::active_tab() else { return };
+            let host = blocker::host_of(&tab.url);
+            blocker::set_exception(&host, !blocker::is_exception(&host));
+            navigation::reload();
+            state::broadcast();
+        }),
         // ---- タブ(P-02・P-22) ----
         "tab/new" => ui_thread::post(tabs::open_new),
         "tab/activate" => {
