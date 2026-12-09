@@ -38,7 +38,7 @@ export interface WorkspaceState {
  * bookmarks・history はブックマークと履歴の一覧
  */
 export interface PopoverState {
-  kind: "menu" | "tabMenu" | "bookmarks" | "history" | "zoom" | "permission";
+  kind: "menu" | "tabMenu" | "bookmarks" | "history" | "zoom" | "permission" | "downloads" | "update";
   tabId: number;
 }
 
@@ -89,6 +89,23 @@ export interface Settings {
   gestures: Record<string, GestureAction>;
 }
 
+/** ダウンロード1つ(新しいものが先頭。一覧は起動している間だけ) */
+export interface DownloadState {
+  id: number;
+  /** 保存したファイルの名前 */
+  name: string;
+  received: number;
+  /** 大きさ(分からなければ0以下) */
+  total: number;
+  status: "progress" | "done" | "canceled" | "failed";
+}
+
+/** 新しい版が出ているときの知らせ(crate は cef クレートの版、cef は CEF の版) */
+export interface UpdateState {
+  crate: string;
+  cef: string;
+}
+
 /** ページが求めた許可(尋ねる部品に出す中身) */
 export interface PermissionRequest {
   /** 求めたサイト(https://example.com の形) */
@@ -126,6 +143,10 @@ export interface AppState {
   history: HistoryEntry[];
   /** 許可を尋ねているときの中身(尋ねる部品を出しているときだけ) */
   permission: PermissionRequest | null;
+  /** ダウンロード(新しいものが先頭) */
+  downloads: DownloadState[];
+  /** 新しい版の知らせ(無い・「あとで」を押したら null) */
+  update: UpdateState | null;
   /** 左の帯の幅(CSSのpx) */
   sideWidth: number;
   version: { app: string; cef: string };

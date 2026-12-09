@@ -398,7 +398,9 @@ pub fn size_popover(width: i32, height: i32) {
     // 窓の外へはみ出さないよう、右と下を寄せる(窓の中の座標)
     let area = window.client_area_bounds_in_screen();
     let x = popover.x.min(area.width - width - POPOVER_MARGIN).max(0);
-    let y = popover.y.min(area.height - height - POPOVER_MARGIN).max(0);
+    // 更新の知らせは、左の帯の下のボタンの上に開く(送られた y は、部品の下の端)
+    let top = if popover.kind == PopoverKind::Update { popover.y - height } else { popover.y };
+    let y = top.min(area.height - height - POPOVER_MARGIN).max(0);
     menu.set_bounds(Some(&Rect { x: area.x + x, y: area.y + y, width, height }));
     menu.show();
     // 焦点をメニューに移す。外を押すと焦点が外れ、メニューの画面が閉じる依頼を送る

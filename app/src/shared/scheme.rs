@@ -5,6 +5,7 @@
 //! - app://ui/ipc/... は、画面から裏側への依頼(行き)として扱う
 
 use super::bookmarks;
+use super::downloads;
 use super::history;
 use super::home;
 use super::navigation;
@@ -14,6 +15,7 @@ use super::state::{self, PopoverKind, Screen, TabView, Theme};
 use super::tabs;
 use super::tools::{self, ZoomKind};
 use super::ui_thread;
+use super::update;
 use super::window;
 use cef::*;
 use rust_embed::RustEmbed;
@@ -172,7 +174,9 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
             if query_value(query, "from").as_deref() == Some("side") {
                 y += window::TOP_HEIGHT;
             }
-            if matches!(kind, PopoverKind::Bookmarks | PopoverKind::History) {
+            // ダウンロードは、上の帯のボタンから開くときだけ位置を送る(メニューから開くときは、ほかの一覧と同じ所)
+            let placed = kind == PopoverKind::Downloads && number(query, "x").is_some();
+            if !placed && matches!(kind, PopoverKind::Bookmarks | PopoverKind::History | PopoverKind::Downloads) {
                 (x, y) = (state::side_width(), window::TOP_HEIGHT);
             }
             let tab = id(query, "tab").unwrap_or(0);
@@ -248,6 +252,31 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
             ui_thread::post(move || permissions::answer(allow));
         }
         "home/picture/clear" => home::clear_picture(),
+        // ---- ダウンロード(P-12)・更新の知らせ(P-21) ----
+        "download/open" | "download/reveal" | "download/cancel" => {
+            let Some(download) = id(query, "id") else { return missing("id") };
+            let command = command.to_string();
+            ui_thread::post(move || match command.as_str() {
+                "download/open" => downloads::open(download),
+                "download/reveal" => downloads::reveal(download),
+                _ => downloads::cancel(download),
+            });
+        }
+        "download/clear" => ui_thread::post(downloads::clear_finished),
+        // 左の帯が crates.io で見つけた、新しい版
+        "update" => {
+            let (Some(crate_version), Some(cef)) = (query_value(query, "crate"), query_value(query, "cef")) else {
+                return missing("crate・cef");
+            };
+            if !update::found(&crate_version, &cef) {
+                return Reply::error(400, "版の形が違います");
+            }
+            state::broadcast();
+        }
+        "update/dismiss" => {
+            update::dismiss();
+            ui_thread::post(window::close_popover);
+        }
         // ホームの世界観の中身(home/ から、そのつど読む)
         "home" => return Reply::json(home::info_json()),
         // ---- 画面分割(P-15) ----

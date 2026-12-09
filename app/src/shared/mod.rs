@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub mod app;
 pub mod bookmarks;
 pub mod client;
+pub mod downloads;
 pub mod history;
 pub mod home;
 pub mod inject;
@@ -20,6 +21,7 @@ pub mod store;
 pub mod tabs;
 pub mod tools;
 pub mod ui_thread;
+pub mod update;
 pub mod window;
 
 #[cfg(target_os = "macos")]

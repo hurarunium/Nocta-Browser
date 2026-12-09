@@ -57,11 +57,54 @@ function render(): void {
     .join("");
   stripEl.innerHTML = `<div class="tabs" role="list">${tabs}</div>
     <button type="button" class="new-tab" data-action="new">${icon("plus")}新しいタブ</button>
-    <div class="spacer"></div>`;
+    <div class="spacer"></div>
+    ${state.update ? `<button type="button" class="update" data-action="update"><span class="update-dot"></span>更新があります</button>` : ""}`;
+}
+
+// ---- 更新の知らせ(P-21) ----
+// crates.io の cef クレートの、いちばん新しい安定版を調べる(起動したときと24時間ごと)。
+// 版は「158.1.0+158.0.7」の形で、+ のあとが CEF の版。いまの CEF の版より新しければ、裏側に知らせる。
+// 通信できないときは、何も出さない
+
+const UPDATE_INTERVAL = 24 * 60 * 60 * 1000;
+
+/** "158.0.7" と "158.0.6" を数で比べる(a が新しければ正) */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+async function checkUpdate(): Promise<void> {
+  if (!state) return;
+  const res = await fetch("https://crates.io/api/v1/crates/cef", { cache: "no-store" });
+  if (!res.ok) return;
+  const data = (await res.json()) as { crate?: { max_stable_version?: string } };
+  const latest = data.crate?.max_stable_version ?? "";
+  const [crateVersion, cef] = latest.split("+");
+  if (!crateVersion || !cef || !/^[\d.]+$/.test(cef) || !/^[\d.]+$/.test(crateVersion)) return;
+  if (compareVersions(cef, state.version.cef) > 0) {
+    await send("update", { crate: crateVersion, cef });
+  }
+}
+
+let updateStarted = false;
+
+function startUpdateCheck(): void {
+  if (updateStarted) return;
+  updateStarted = true;
+  const run = () => checkUpdate().catch(() => {});
+  run();
+  window.setInterval(run, UPDATE_INTERVAL);
 }
 
 onState((next) => {
   state = next;
+  startUpdateCheck();
   // ドラッグの間は描き直さない(タブの要素が入れ替わってしまうため)。終えたら描き直す
   if (!tabDrag) render();
 });
@@ -80,6 +123,12 @@ stripEl.addEventListener("click", (e) => {
   }
   if (action?.dataset.action === "new") {
     report(send("tab/new"));
+    return;
+  }
+  if (action?.dataset.action === "update") {
+    // 知らせの部品を、ボタンの上に開く(座標は左の帯の中。y は部品の下の端で、裏側が部品の高さの分だけ上げる)
+    const r = action.getBoundingClientRect();
+    report(send("popover/open", { kind: "update", x: Math.round(r.left), y: Math.round(r.top - 6), from: "side" }));
     return;
   }
   const tab = target.closest<HTMLElement>(".tab");

@@ -32,6 +32,8 @@ resources_path = "resources"
 cef = { workspace = true }
 rust-embed = { version = "8", features = ["debug-embed"] }
 serde_json = "1"
+# リンクのアドレスをコピーする(ページの右クリックのメニュー)。文字だけを使う
+arboard = { version = "3", default-features = false }
 # 保存(設計書「保存」)。SQLiteは同梱のものをビルドして使う
 rusqlite = { version = "0.43", features = ["bundled"] }
 

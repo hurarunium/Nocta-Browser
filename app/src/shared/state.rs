@@ -3,9 +3,11 @@
 //! タブ・ワークスペースを変える手順は tabs.rs。ここは値の置き場と、画面への送り。
 
 use super::bookmarks;
+use super::downloads;
 use super::history;
 use super::permissions;
 use super::settings;
+use super::update;
 use super::store::{self, SavedTab, SavedWorkspace, Session};
 use super::ui_thread;
 use cef::*;
@@ -109,6 +111,10 @@ pub enum PopoverKind {
     History,
     /// 倍率の部品(上の帯の虫眼鏡から。P-19)
     Zoom,
+    /// ダウンロードの一覧(P-12)
+    Downloads,
+    /// 更新の知らせの部品(左の帯の「更新があります」から。P-21)
+    Update,
     /// ページからの許可を尋ねる部品(P-18。permissions.rs)
     Permission,
 }
@@ -121,6 +127,8 @@ impl PopoverKind {
             "bookmarks" => Some(Self::Bookmarks),
             "history" => Some(Self::History),
             "zoom" => Some(Self::Zoom),
+            "downloads" => Some(Self::Downloads),
+            "update" => Some(Self::Update),
             _ => None,
         }
     }
@@ -132,6 +140,8 @@ impl PopoverKind {
             Self::Bookmarks => "bookmarks",
             Self::History => "history",
             Self::Zoom => "zoom",
+            Self::Downloads => "downloads",
+            Self::Update => "update",
             Self::Permission => "permission",
         }
     }
@@ -612,6 +622,8 @@ pub fn state_json() -> String {
             } else {
                 serde_json::Value::Null
             },
+            "downloads": downloads::json(),
+            "update": update::json(),
             "sideWidth": state.side_width,
             "version": {
                 "app": env!("CARGO_PKG_VERSION"),

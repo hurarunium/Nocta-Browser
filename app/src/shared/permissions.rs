@@ -86,13 +86,15 @@ fn reply(reply: Reply, allow: bool) {
 
 /// 通知・位置情報などの印を、名前にする
 pub fn prompt_kinds(requested: u32) -> Vec<&'static str> {
-    let names: [(PermissionRequestTypes, &str); 6] = [
+    let names: [(PermissionRequestTypes, &str); 7] = [
         (PermissionRequestTypes::CAMERA_STREAM, "カメラ"),
         (PermissionRequestTypes::CAMERA_PAN_TILT_ZOOM, "カメラの向き"),
         (PermissionRequestTypes::MIC_STREAM, "マイク"),
         (PermissionRequestTypes::NOTIFICATIONS, "通知"),
         (PermissionRequestTypes::GEOLOCATION, "位置情報"),
         (PermissionRequestTypes::CLIPBOARD, "クリップボード"),
+        // 同じページから2つ目以降のファイルを落とすとき(Chromium が尋ねる)
+        (PermissionRequestTypes::MULTIPLE_DOWNLOADS, "続けてのダウンロード"),
     ];
     let mut kinds: Vec<&str> =
         names.iter().filter(|(t, _)| requested & t.get_raw() != 0).map(|(_, name)| *name).collect();

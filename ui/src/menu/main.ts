@@ -2,7 +2,8 @@
 // 裏側から状態を受け取り、開いている部品を1つだけ描いて、その大きさを測って裏側へ送る。
 // 裏側は、その大きさでメニューの窓を見せ、焦点を移す。外を押すと焦点が外れるので閉じる(関門3)。
 // 部品: ロゴのメニュー(menu)、タブの右クリックのメニュー(tabMenu)、ブックマークと履歴の一覧(bookmarks・history)、
-// 倍率(zoom。上の帯の虫眼鏡から)、ページからの許可を尋ねる部品(permission。裏側が開く)。
+// 倍率(zoom。上の帯の虫眼鏡から)、ページからの許可を尋ねる部品(permission。裏側が開く)、
+// ダウンロードの一覧(downloads)、更新の知らせ(update。左の帯の「更新があります」から)。
 
 import "../common/base.css";
 import "./menu.css";
@@ -10,7 +11,7 @@ import { icon, type IconName } from "../common/icons";
 import { onState, report, send } from "../common/ipc";
 import { esc, faviconImg, hostOf, installFaviconFallback } from "../common/site";
 import { applyTheme } from "../common/theme";
-import type { AppState, HistoryEntry, TabState } from "../common/types";
+import type { AppState, DownloadState, HistoryEntry, TabState } from "../common/types";
 
 const rootEl = document.getElementById("root")!;
 
@@ -49,6 +50,7 @@ function renderMenu(state: AppState): string {
     ${item("home", "home", "ホーム")}
     ${item("bookmark", "bookmarks", "ブックマーク")}
     ${item("clock", "history", "履歴")}
+    ${item("download", "downloads", "ダウンロード")}
     ${item("settings", "settings", "設定")}
     <div class="menu-sep"></div>
     <div class="menu-zoom"><span>拡大・縮小</span>${zoomButtons(webTab(state)?.zoom ?? 100, !webTab(state))}</div>
@@ -75,6 +77,69 @@ function renderTabMenu(state: AppState, tabId: number): string {
     ${item("star", "tab-bookmark", bookmarked ? "ブックマークから外す" : "ブックマークに入れる", !isWeb)}
     <div class="menu-sep"></div>
     ${item("close", "tab-close", "タブを閉じる")}
+  </div>`;
+}
+
+// ---- ダウンロードの一覧 ----
+
+/** バイト数を、読める大きさにする */
+function sizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}
+
+function downloadRow(d: DownloadState): string {
+  let detail: string;
+  let actions: string;
+  let bar = "";
+  if (d.status === "progress") {
+    const ratio = d.total > 0 ? Math.min(1, d.received / d.total) : 0;
+    detail = d.total > 0 ? `${Math.round(ratio * 100)}% · ${sizeText(d.received)} / ${sizeText(d.total)}` : sizeText(d.received);
+    bar = `<span class="bar ${d.total > 0 ? "" : "unknown"}"><span style="width:${ratio * 100}%"></span></span>`;
+    actions = `<button type="button" class="dl-btn" data-command="download-cancel" data-id="${d.id}">止める</button>`;
+  } else if (d.status === "done") {
+    detail = `${sizeText(d.total > 0 ? d.total : d.received)} · 完了`;
+    actions = `<button type="button" class="dl-btn" data-command="download-open" data-id="${d.id}">開く</button>
+      <button type="button" class="dl-btn" data-command="download-reveal" data-id="${d.id}">フォルダで表示</button>`;
+  } else {
+    detail = d.status === "canceled" ? "止めました" : "失敗しました";
+    actions = "";
+  }
+  return `<div class="download-row ${d.status}">
+    <span class="list-main"><span>${esc(d.name)}</span><small>${esc(detail)}</small>${bar}</span>
+    <span class="dl-actions">${actions}</span>
+  </div>`;
+}
+
+function renderDownloads(state: AppState): string {
+  const body = state.downloads.map(downloadRow).join("");
+  const finished = state.downloads.some((d) => d.status !== "progress");
+  const footer = finished
+    ? `<footer class="panel-footer"><button type="button" class="panel-clear" data-command="download-clear">終わったものを一覧から消す</button></footer>`
+    : "";
+  return panel("ダウンロード", "downloads", body, "まだありません。保存先は「ダウンロード」フォルダです。", footer);
+}
+
+// ---- 更新の知らせ ----
+
+function renderUpdate(state: AppState): string {
+  const u = state.update;
+  if (!u) return "";
+  const script = state.os === "mac" ? "./scripts/update.sh" : ".\\scripts\\update.ps1";
+  return `<div class="popover update-pop" role="dialog" aria-label="更新の知らせ">
+    <h3>新しい版が出ています</h3>
+    <p>CEF ${esc(u.cef)}(いまは ${esc(state.version.cef)})。安全のための修正が入っていることがあります。</p>
+    <p class="update-steps">リポジトリで <code>${script}</code> を実行すると、cef クレートを ${esc(u.crate)} に上げてビルドし直します。</p>
+    <div class="permission-actions">
+      <button type="button" class="pop-btn" data-command="update-dismiss">あとで</button>
+    </div>
   </div>`;
 }
 
@@ -175,7 +240,11 @@ function render(state: AppState): void {
               ? renderZoom(state)
               : popover?.kind === "permission"
                 ? renderPermission(state)
-                : "";
+                : popover?.kind === "downloads"
+                  ? renderDownloads(state)
+                  : popover?.kind === "update"
+                    ? renderUpdate(state)
+                    : "";
   if (!html) {
     rootEl.innerHTML = "";
     renderedHtml = "";
@@ -220,6 +289,8 @@ function commandFor(command: string, tabId: number, el: HTMLElement): Promise<Re
       return send("popover/open", { kind: "bookmarks" });
     case "history":
       return send("popover/open", { kind: "history" });
+    case "downloads":
+      return send("popover/open", { kind: "downloads" });
     case "open":
       return send("navigate", { input: el.dataset.url! });
     case "tab-bookmark":
@@ -260,6 +331,18 @@ document.addEventListener("click", (e) => {
       return;
     case "history-delete":
       report(send("history/delete", { id: Number(el.dataset.id) }));
+      return;
+    case "download-open":
+    case "download-reveal":
+    case "download-cancel":
+      report(send(command.replace("-", "/"), { id: Number(el.dataset.id) }));
+      return;
+    case "download-clear":
+      report(send("download/clear"));
+      return;
+    case "update-dismiss":
+      open = false;
+      report(send("update/dismiss"));
       return;
     case "zoom-in":
     case "zoom-out":

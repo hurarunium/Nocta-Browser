@@ -44,6 +44,8 @@ toolbarEl.innerHTML = `
       aria-label="ブックマークに入れる" aria-pressed="false" hidden>${icon("star")}</button>
     <span class="gesture-bubble" aria-live="polite"></span>
   </form>
+  <button type="button" class="tool-btn downloads-btn" data-action="downloads" title="ダウンロード" aria-label="ダウンロード">
+    ${icon("download")}<span class="badge" hidden></span></button>
   ${
     IS_MAC
       ? `<div class="grip"></div>`
@@ -66,6 +68,7 @@ const inputEl = formEl.querySelector<HTMLInputElement>("input")!;
 const bubbleEl = formEl.querySelector<HTMLElement>(".gesture-bubble")!;
 const starEl = formEl.querySelector<HTMLButtonElement>(".star")!;
 const zoomEl = formEl.querySelector<HTMLButtonElement>(".zoom-chip")!;
+const downloadsEl = toolbarEl.querySelector<HTMLButtonElement>(".downloads-btn")!;
 const progressEl = toolbarEl.querySelector<HTMLElement>(".progress")!;
 const maximizeEl = toolbarEl.querySelector<HTMLButtonElement>(".win-btn.maximize");
 
@@ -113,6 +116,9 @@ function render(): void {
     zoomEl.setAttribute("aria-label", zoomEl.title);
   }
   zoomEl.classList.toggle("on", state.popover?.kind === "zoom");
+  // ダウンロードの途中は、ボタンに点を付ける
+  downloadsEl.querySelector<HTMLElement>(".badge")!.hidden = !state.downloads.some((d) => d.status === "progress");
+  downloadsEl.classList.toggle("on", state.popover?.kind === "downloads");
   // 打っている途中(この帯に焦点があり、同じタブのまま)でなければ、いまのURLを出す。
   // 焦点がページや左の帯へ移っても、この帯の中では URL欄が選ばれたまま残るので、hasFocus も見る
   const tabId = tab?.id ?? null;
@@ -157,6 +163,12 @@ document.addEventListener("click", (e) => {
     case "bookmark":
       report(send("bookmark/toggle"));
       break;
+    case "downloads": {
+      // 一覧(幅340)を、ボタンの真下に、右端をそろえて開く
+      const r = target.getBoundingClientRect();
+      report(send("popover/open", { kind: "downloads", x: Math.max(8, Math.round(r.right - 340)), y: Math.round(r.bottom + 6) }));
+      break;
+    }
     case "zoom": {
       // 倍率の部品を、虫眼鏡の真下に開く(右端を虫眼鏡にそろえる幅は、メニューの画面が測る)
       const r = target.getBoundingClientRect();

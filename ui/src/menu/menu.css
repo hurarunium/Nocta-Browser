@@ -337,3 +337,76 @@ body {
 .panel-clear.confirm {
   color: #e27b8f;
 }
+
+/* ---- ダウンロードの一覧 ---- */
+.download-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 7px;
+}
+
+.download-row:hover {
+  background: var(--surface-2);
+}
+
+.download-row.canceled .list-main > span,
+.download-row.failed .list-main > span {
+  color: var(--muted);
+}
+
+.download-row .bar {
+  display: block;
+  height: 3px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.download-row .bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.dl-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.dl-btn {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dl-btn:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* ---- 更新の知らせ ---- */
+.update-pop {
+  width: 300px;
+  padding: 14px 16px 12px;
+}
+
+.update-pop h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.update-pop p {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+.update-pop code {
+  font: 12px ui-monospace, monospace;
+  color: var(--text);
+}

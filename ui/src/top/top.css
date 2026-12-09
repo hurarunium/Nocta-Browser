@@ -245,3 +245,42 @@ body.fullscreen .traffic-space {
 .star.on .icon {
   fill: currentColor;
 }
+
+/* ダウンロードのボタン(URL欄の右。途中のものがあれば点を付ける) */
+.tool-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  flex: none;
+  margin-left: 6px;
+  border-radius: 7px;
+  color: var(--muted);
+  -webkit-app-region: no-drag;
+}
+
+.tool-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.tool-btn:hover,
+.tool-btn.on {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.tool-btn .badge {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.tool-btn .badge[hidden] {
+  display: none;
+}

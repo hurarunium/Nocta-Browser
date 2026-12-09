@@ -177,6 +177,30 @@ body.dragging-tab {
   flex: 1;
 }
 
+/* 更新の知らせ(帯の下。完成図と同じ) */
+.update {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.update:hover {
+  background: var(--accent-weak);
+}
+
+.update-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 /* 右端のつまみ。ドラッグで帯の幅を変える(帯の外へ出ても動きを受けられるよう、ポインタを捕まえる) */
 .resize {
   position: fixed;

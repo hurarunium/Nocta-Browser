@@ -1,6 +1,7 @@
 //! ブラウザごとの出来事(作られた・閉じた・タイトルが変わった・読み込みの状態 など)を受け取る。
 //! どれもUIのスレッドで呼ばれる。
 
+use super::downloads;
 use super::history;
 use super::inject::GESTURE_MESSAGE;
 use super::keyboard::AppKeyboardHandler;
@@ -41,6 +42,11 @@ wrap_client! {
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(NoctaContextMenuHandler::new(self.role, self.tab_id))
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            // ダウンロードは、ページ用のブラウザからだけ受ける
+            (self.role == Role::Page).then(NoctaDownloadHandler::new)
         }
 
         fn permission_handler(&self) -> Option<PermissionHandler> {
@@ -237,9 +243,12 @@ wrap_drag_handler! {
 /// ページの右クリックのメニューに足す項目の番号(CEF の MENU_ID_USER_FIRST から)
 const MENU_OPEN_LINK: i32 = 26500;
 const MENU_INSPECT: i32 = 26501;
+const MENU_COPY_LINK: i32 = 26502;
+const MENU_SAVE_IMAGE: i32 = 26503;
 
 /// ページの右クリックのメニューを、決めた項目だけで作り直す(P-09)。
-/// 戻る・進む・再読み込み・編集(切り取り・コピー・貼り付け・すべて選択)・リンクを新しいタブで開く・検証。
+/// 戻る・進む・再読み込み・編集(切り取り・コピー・貼り付け・すべて選択)・リンクを新しいタブで開く・
+/// リンクのアドレスをコピー・画像を保存・検証。
 /// CEF が持つ項目(戻るなど)は、CEF の番号で入れれば CEF が動かす。足した項目は on_context_menu_command で動かす
 fn build_page_menu(browser: Option<&Browser>, params: &ContextMenuParams, model: &MenuModel) {
     model.clear();
@@ -255,6 +264,13 @@ fn build_page_menu(browser: Option<&Browser>, params: &ContextMenuParams, model:
     let link = CefString::from(&params.link_url()).to_string();
     if !link.is_empty() {
         add(MENU_OPEN_LINK, "リンクを新しいタブで開く", true);
+        add(MENU_COPY_LINK, "リンクのアドレスをコピー", true);
+        separate();
+    }
+    let image = params.media_type() == ContextMenuMediaType::IMAGE
+        && !CefString::from(&params.source_url()).to_string().is_empty();
+    if image {
+        add(MENU_SAVE_IMAGE, "画像を保存", true);
         separate();
     }
     let editable = params.is_editable() != 0;
@@ -275,7 +291,7 @@ fn build_page_menu(browser: Option<&Browser>, params: &ContextMenuParams, model:
         add(MenuId::COPY.get_raw() as i32, "コピー", true);
         separate();
     }
-    if !editable && link.is_empty() && !has_selection {
+    if !editable && link.is_empty() && !has_selection && !image {
         let (back, forward) = browser.map_or((false, false), |b| (b.can_go_back() != 0, b.can_go_forward() != 0));
         add(MenuId::BACK.get_raw() as i32, "戻る", back);
         add(MenuId::FORWARD.get_raw() as i32, "進む", forward);
@@ -328,12 +344,74 @@ wrap_context_menu_handler! {
                     }
                     1
                 }
+                MENU_COPY_LINK => {
+                    let url = CefString::from(&params.link_url()).to_string();
+                    if let Err(e) = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(url)) {
+                        eprintln!("リンクのアドレスをコピーできませんでした: {e}");
+                    }
+                    1
+                }
+                // 画像は、ふつうのダウンロードと同じに保存する(downloads.rs)
+                MENU_SAVE_IMAGE => {
+                    let url = CefString::from(&params.source_url()).to_string();
+                    if let Some(host) = browser.host() {
+                        host.start_download(Some(&CefString::from(url.as_str())));
+                    }
+                    1
+                }
                 MENU_INSPECT => {
                     tools::inspect_at(browser, params.xcoord(), params.ycoord());
                     1
                 }
                 // ほか(戻る・コピーなど)は、CEF に任せる
                 _ => 0,
+            }
+        }
+    }
+}
+
+wrap_download_handler! {
+    struct NoctaDownloadHandler;
+
+    impl DownloadHandler {
+        // ダウンロードを受ける(cef-rs では、書かないと0が返り、すべて断られる)
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> ::std::os::raw::c_int {
+            1
+        }
+
+        // 保存する場所を決めて、尋ねずに始める(1を返すと、こちらで扱う)
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(item), Some(callback)) = (download_item, callback) else { return 0 };
+            let suggested = suggested_name.map(CefString::to_string).unwrap_or_default();
+            let Some(path) = downloads::path_for(item.id(), &suggested) else { return 0 };
+            let path_text = path.to_string_lossy().into_owned();
+            callback.cont(Some(&CefString::from(path_text.as_str())), 0);
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            state::broadcast();
+            state::notify(json!({ "kind": "gesture", "text": format!("ダウンロード: {name}") }));
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = download_item else { return };
+            if downloads::update(item, callback.map(|c| c.clone())) {
+                state::broadcast();
             }
         }
     }
