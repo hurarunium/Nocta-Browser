@@ -97,8 +97,8 @@ pub fn prompt_kinds(requested: u32) -> Vec<&'static str> {
         (PermissionRequestTypes::MULTIPLE_DOWNLOADS, "続けてのダウンロード"),
     ];
     let mut kinds: Vec<&str> =
-        names.iter().filter(|(t, _)| requested & t.get_raw() != 0).map(|(_, name)| *name).collect();
-    let known = names.iter().fold(0, |all, (t, _)| all | t.get_raw());
+        names.iter().filter(|(t, _)| requested & t.get_raw() as u32 != 0).map(|(_, name)| *name).collect();
+    let known = names.iter().fold(0, |all, (t, _)| all | t.get_raw() as u32);
     if requested & !known != 0 {
         kinds.push("そのほかの機能");
     }
@@ -108,14 +108,14 @@ pub fn prompt_kinds(requested: u32) -> Vec<&'static str> {
 /// カメラ・マイク・画面の共有の印を、名前にする
 pub fn media_kinds(requested: u32) -> Vec<&'static str> {
     let mut kinds = Vec::new();
-    if requested & MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw() != 0 {
+    if requested & MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw() as u32 != 0 {
         kinds.push("カメラ");
     }
-    if requested & MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw() != 0 {
+    if requested & MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw() as u32 != 0 {
         kinds.push("マイク");
     }
-    let desktop = MediaAccessPermissionTypes::DESKTOP_AUDIO_CAPTURE.get_raw()
-        | MediaAccessPermissionTypes::DESKTOP_VIDEO_CAPTURE.get_raw();
+    let desktop = MediaAccessPermissionTypes::DESKTOP_AUDIO_CAPTURE.get_raw() as u32
+        | MediaAccessPermissionTypes::DESKTOP_VIDEO_CAPTURE.get_raw() as u32;
     if requested & desktop != 0 {
         kinds.push("画面の共有");
     }
@@ -131,7 +131,7 @@ fn prompt_settings(requested: u32) -> Vec<ContentSettingTypes> {
         (PermissionRequestTypes::MIC_STREAM, ContentSettingTypes::MEDIASTREAM_MIC),
     ]
     .into_iter()
-    .filter(|(t, _)| requested & t.get_raw() != 0)
+    .filter(|(t, _)| requested & t.get_raw() as u32 != 0)
     .map(|(_, s)| s)
     .collect()
 }
@@ -139,10 +139,10 @@ fn prompt_settings(requested: u32) -> Vec<ContentSettingTypes> {
 /// カメラ・マイクの印を、覚えの種類にする
 fn media_settings(requested: u32) -> Vec<ContentSettingTypes> {
     let mut settings = Vec::new();
-    if requested & MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw() != 0 {
+    if requested & MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw() as u32 != 0 {
         settings.push(ContentSettingTypes::MEDIASTREAM_CAMERA);
     }
-    if requested & MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw() != 0 {
+    if requested & MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw() as u32 != 0 {
         settings.push(ContentSettingTypes::MEDIASTREAM_MIC);
     }
     settings
