@@ -67,13 +67,21 @@ fn search_url(query: &str) -> String {
     url
 }
 
-/// いまのタブで、URL欄の入力を開く
+/// いまのタブの、ページ用のブラウザ
+fn page() -> Option<Browser> {
+    state::with_model(|m| m.active_tab_id()).and_then(window::tab_browser)
+}
+
+/// いまのタブで、URL欄の入力を開く。ワークスペースの画面・設定を出していたら、ページへ戻す
 pub fn navigate(input: &str) {
-    let (Some(url), Some(tab), Some(page)) = (url_from_input(input), state::active_tab(), state::page_browser()) else {
+    let (Some(url), Some(tab)) = (url_from_input(input), state::active_tab()) else {
         return;
     };
+    state::with_model(|m| m.screen = None);
     state::update_tab(tab.id, |tab| tab.view = TabView::Web);
-    window::refresh_tab_view();
+    window::sync_pages();
+    state::broadcast();
+    let Some(page) = page() else { return };
     if let Some(frame) = page.main_frame() {
         frame.load_url(Some(&CefString::from(url.as_str())));
     }
@@ -90,14 +98,14 @@ pub fn go_back() {
         set_view(TabView::Web);
         return;
     }
-    if let Some(page) = state::page_browser() {
+    if let Some(page) = page() {
         page.go_back();
     }
 }
 
 pub fn go_forward() {
     if state::active_tab().is_some_and(|tab| tab.view == TabView::Web)
-        && let Some(page) = state::page_browser()
+        && let Some(page) = page()
     {
         page.go_forward();
     }
@@ -105,17 +113,19 @@ pub fn go_forward() {
 
 pub fn reload() {
     if state::active_tab().is_some_and(|tab| tab.view == TabView::Web)
-        && let Some(page) = state::page_browser()
+        && let Some(page) = page()
     {
         page.reload();
     }
 }
 
-/// いまのタブに出すもの(ページか設定か)を変える
+/// いまのタブに出すもの(ページか設定か)を変える。ワークスペースの画面は閉じる
 pub fn set_view(view: TabView) {
     let Some(tab) = state::active_tab() else { return };
+    state::with_model(|m| m.screen = None);
     state::update_tab(tab.id, |tab| tab.view = view);
-    window::refresh_tab_view();
+    window::sync_pages();
+    state::broadcast();
     // 出したもの(ページか設定)に、キーの入力を移す
     window::focus_content();
 }

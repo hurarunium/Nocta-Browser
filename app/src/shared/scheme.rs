@@ -5,7 +5,8 @@
 //! - app://ui/ipc/... は、画面から裏側への依頼(行き)として扱う
 
 use super::navigation;
-use super::state::{self, PopoverKind, TabView, Theme};
+use super::state::{self, PopoverKind, Screen, TabView, Theme};
+use super::tabs;
 use super::ui_thread;
 use super::window;
 use cef::*;
@@ -89,6 +90,16 @@ fn number(query: &str, key: &str) -> Option<i32> {
     query_value(query, key)?.parse::<f64>().ok().map(|v| v.round() as i32)
 }
 
+/// タブ・ワークスペースの番号
+fn id(query: &str, key: &str) -> Option<u32> {
+    query_value(query, key)?.parse().ok()
+}
+
+/// 依頼の値が足りないとき
+fn missing(keys: &str) -> Reply {
+    Reply::error(400, &format!("{keys} がありません"))
+}
+
 /// 画面から裏側への依頼を処理する(行き)。IOのスレッドで呼ばれるので、
 /// 窓・ビュー・ブラウザを触る処理は、UIのスレッドへ回す
 fn handle_ipc(command: &str, query: &str) -> Reply {
@@ -136,12 +147,17 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
             }
         }
         // メニューの窓に部品を開く(x・y は、窓の中の座標。上の帯は窓の左上にあるので、上の帯の座標と同じ)
+        // from=side のときは、左の帯の中の座標なので、窓の中の座標に直す(左の帯は上の帯の下にある)
         "popover/open" => {
             let Some(kind) = query_value(query, "kind").as_deref().and_then(PopoverKind::parse) else {
                 return Reply::error(400, "kind が違います");
             };
-            let (x, y) = (number(query, "x").unwrap_or(0), number(query, "y").unwrap_or(0));
-            ui_thread::post(move || window::open_popover(kind, x, y));
+            let (x, mut y) = (number(query, "x").unwrap_or(0), number(query, "y").unwrap_or(0));
+            if query_value(query, "from").as_deref() == Some("side") {
+                y += window::TOP_HEIGHT;
+            }
+            let tab = id(query, "tab").unwrap_or(0);
+            ui_thread::post(move || window::open_popover(kind, x, y, tab));
         }
         // メニューの画面が測った、部品の大きさ
         "popover/size" => {
@@ -151,6 +167,77 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
             ui_thread::post(move || window::size_popover(width.max(1), height.max(1)));
         }
         "popover/close" => ui_thread::post(window::close_popover),
+        // ---- タブ(P-02・P-22) ----
+        "tab/new" => ui_thread::post(tabs::open_new),
+        "tab/activate" => {
+            let Some(tab) = id(query, "id") else { return missing("id") };
+            ui_thread::post(move || tabs::activate(tab));
+        }
+        "tab/close" => {
+            let Some(tab) = id(query, "id") else { return missing("id") };
+            ui_thread::post(move || tabs::close(tab));
+        }
+        "tab/duplicate" => {
+            let Some(tab) = id(query, "id") else { return missing("id") };
+            ui_thread::post(move || tabs::duplicate(tab));
+        }
+        "tab/reload" => {
+            let Some(tab) = id(query, "id") else { return missing("id") };
+            ui_thread::post(move || tabs::reload(tab));
+        }
+        "tab/reopen" => ui_thread::post(tabs::reopen),
+        // 並べ替え: ids(カンマ区切り。分割中の2つはまとめて)を、残りの並びの index の位置へ
+        "tab/move" => {
+            let ids: Vec<u32> = query_value(query, "ids")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|v| v.parse().ok())
+                .collect();
+            let Some(index) = number(query, "index") else { return missing("index") };
+            ui_thread::post(move || tabs::move_tabs(&ids, index.max(0) as usize));
+        }
+        // ---- 画面分割(P-15) ----
+        "split" => {
+            let Some(tab) = id(query, "id") else { return missing("id") };
+            ui_thread::post(move || tabs::split_with(tab));
+        }
+        "unsplit" => ui_thread::post(tabs::unsplit),
+        // ---- ワークスペース(P-14) ----
+        "workspace/switch" => {
+            let Some(ws) = id(query, "id") else { return missing("id") };
+            ui_thread::post(move || tabs::switch_workspace(ws));
+        }
+        "workspace/new" => ui_thread::post(|| {
+            tabs::create_workspace();
+        }),
+        "workspace/rename" => {
+            let (Some(ws), Some(name)) = (id(query, "id"), query_value(query, "name")) else {
+                return missing("id・name");
+            };
+            ui_thread::post(move || tabs::rename_workspace(ws, &name));
+        }
+        "workspace/color" => {
+            let (Some(ws), Some(color)) = (id(query, "id"), query_value(query, "color")) else {
+                return missing("id・color");
+            };
+            ui_thread::post(move || tabs::recolor_workspace(ws, &color));
+        }
+        "workspace/delete" => {
+            let Some(ws) = id(query, "id") else { return missing("id") };
+            ui_thread::post(move || tabs::delete_workspace(ws));
+        }
+        // タブに属さない画面(name=workspaces)を出す。name=none でやめる
+        "screen" => {
+            let name = query_value(query, "name").unwrap_or_default();
+            let screen = match name.as_str() {
+                "none" => None,
+                other => match Screen::parse(other) {
+                    Some(screen) => Some(screen),
+                    None => return Reply::error(400, "name が違います"),
+                },
+            };
+            ui_thread::post(move || tabs::set_screen(screen));
+        }
         // 窓のボタン(minimize・maximize・close)
         "window" => {
             let Some(op) = query_value(query, "op") else {

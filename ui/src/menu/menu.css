@@ -19,7 +19,8 @@ body {
 
 /* ロゴのメニュー */
 .app-menu {
-  width: 220px;
+  min-width: 220px;
+  max-width: 320px;
   padding: 6px;
 }
 
@@ -50,4 +51,41 @@ body {
   height: 1px;
   margin: 6px 4px;
   background: var(--line);
+}
+
+.menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.menu-item:disabled:hover {
+  background: none;
+}
+
+/* タブの右クリックのメニュー */
+.tab-menu {
+  width: 230px;
+}
+
+/* メニューの、ワークスペースの行の点(アイコンと同じ幅にそろえる) */
+.menu-ws-dot {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.ws-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ws);
+}
+
+/* 長いワークスペースの名前は、折り返さずに省く */
+.menu-item span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

@@ -1,20 +1,27 @@
-// 画面(ページの場所に、ページの代わりに出す画面用のブラウザ)のスクリプト。完成図の設定を、本物に移したもの。
-// いまのタブが settings のとき、裏側がページを隠して、この画面を見せる。ホーム・ワークスペースの画面は Phase 3・4。
+// 画面(ページの場所に、ページの代わりに出す画面用のブラウザ)のスクリプト。
+// 裏側がページを隠して、この画面を見せる。出すものは2つ:
+// - 設定(いまのタブが settings のとき)。完成図の設定を移したもの
+// - ワークスペースの画面(screen が workspaces のとき)。完成図のモーダルを、ページの場所いっぱいに描く。
+//   選ぶ(押す・数字のキー)に加え、作る・名前と色を変える・消すも、ここに置く(12/09、ふらるの決定)
+// ホームは Phase 4。
 
 import "../common/base.css";
 import "./screen.css";
+import { icon } from "../common/icons";
 import { onState, report, send } from "../common/ipc";
 import { applyTheme } from "../common/theme";
-import type { AppState, Theme } from "../common/types";
+import type { AppState, Theme, WorkspaceState } from "../common/types";
 
 const screenEl = document.getElementById("screen")!;
+
+let state: AppState | null = null;
 
 function esc(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 // ---- 設定 ----
-// Phase 2 は配色と情報だけ。ほかの項目は、それぞれの Phase で足す
+// Phase 3 は配色と情報だけ。ほかの項目は、それぞれの Phase で足す
 
 function radio(name: string, current: string, options: [string, string][]): string {
   return `<div class="choices">${options
@@ -48,20 +55,226 @@ function renderSettings(s: AppState): string {
   </div>`;
 }
 
-/** 描き直すのは、中身が変わったときだけ(ラジオボタンの焦点を保つため) */
-let renderedKey = "";
+// ---- ワークスペースの画面 ----
 
-function render(state: AppState): void {
-  applyTheme(state.theme);
-  const tab = state.tabs.find((t) => t.id === state.activeTabId);
-  const settings = tab?.view === "settings";
-  const key = settings ? `settings:${state.theme}` : "";
-  if (key === renderedKey) return;
-  renderedKey = key;
-  screenEl.innerHTML = settings ? renderSettings(state) : "";
+/** 名前と色を変えているワークスペース */
+let editingId: number | null = null;
+/** 消すボタンを一度押したワークスペース(もう一度押すと消す) */
+let confirmDeleteId: number | null = null;
+/** 「新しいワークスペース」を押したときにあった番号(増えたものを、そのまま編集にするため) */
+let knownIds: Set<number> | null = null;
+
+function renderEditor(w: WorkspaceState, s: AppState): string {
+  const swatches = s.workspaceColors
+    .map(
+      (c) => `<button type="button" class="swatch ${c === w.color ? "on" : ""}" style="--ws:${esc(c)}"
+        data-action="color" data-id="${w.id}" data-color="${esc(c)}" aria-label="色 ${esc(c)}" aria-pressed="${c === w.color}"></button>`,
+    )
+    .join("");
+  const canDelete = s.workspaces.length > 1;
+  const confirming = confirmDeleteId === w.id;
+  const deleteLabel = confirming ? `もう一度押すと消します(${w.tabCount} タブも閉じます)` : "このワークスペースを消す";
+  return `<div class="ws-editor" style="--ws:${esc(w.color)}" data-id="${w.id}">
+    <label class="ws-name-field">名前
+      <input class="ws-name" data-id="${w.id}" value="${esc(w.name)}" maxlength="40" spellcheck="false" /></label>
+    <div class="ws-colors" role="group" aria-label="色">${swatches}</div>
+    <div class="ws-editor-actions">
+      <button type="button" class="pop-btn danger ${confirming ? "confirm" : ""}" data-action="delete" data-id="${w.id}"
+        ${canDelete ? "" : "disabled title=\"ワークスペースが1つだけのときは消せません\""}>${deleteLabel}</button>
+      <button type="button" class="pop-btn primary" data-action="done">完了</button>
+    </div>
+  </div>`;
 }
 
-onState(render);
+function renderWorkspaces(s: AppState): string {
+  const rows = s.workspaces
+    .map((w, i) => {
+      if (w.id === editingId) return renderEditor(w, s);
+      const titles = w.tabTitles.map(esc).join(" ・ ");
+      const more = w.tabCount > w.tabTitles.length ? ` ほか${w.tabCount - w.tabTitles.length}` : "";
+      const active = w.id === s.activeWorkspaceId;
+      return `<div class="ws-line">
+        <button type="button" class="ws-row ${active ? "active" : ""}" style="--ws:${esc(w.color)}"
+          data-action="switch" data-id="${w.id}">
+          <span class="ws-dot"></span>
+          <span class="ws-row-main">
+            <span class="ws-row-name">${esc(w.name)}<span class="ws-row-count">${w.tabCount} タブ</span></span>
+            <span class="ws-row-tabs">${titles || "タブなし"}${more}</span>
+          </span>
+          ${i < 9 ? `<kbd>${i + 1}</kbd>` : ""}
+        </button>
+        <button type="button" class="ws-edit" data-action="edit" data-id="${w.id}" title="名前と色を変える"
+          aria-label="${esc(w.name)} の名前と色を変える">${icon("edit")}</button>
+      </div>`;
+    })
+    .join("");
+  return `<div class="ws-screen">
+    <div class="ws-panel" role="dialog" aria-label="ワークスペース">
+      <h2>ワークスペース</h2>
+      <div class="ws-rows">${rows}</div>
+      <button type="button" class="ws-new" data-action="new">${icon("plus")}新しいワークスペース</button>
+      <p class="ws-hint">数字のキーで選ぶ · Esc で閉じる</p>
+    </div>
+  </div>`;
+}
+
+// ---- 描く ----
+
+/** いま描いているもの(変わったときだけ描き直す。ラジオボタンの焦点を保つため) */
+let renderedKey = "";
+
+function render(): void {
+  const s = state;
+  if (!s) return;
+  applyTheme(s.theme);
+
+  const tab = s.tabs.find((t) => t.id === s.activeTabId);
+  let key = "";
+  let html = "";
+  if (s.screen === "workspaces") {
+    if (editingId !== null && !s.workspaces.some((w) => w.id === editingId)) editingId = null;
+    key = `workspaces:${JSON.stringify(s.workspaces)}:${s.activeWorkspaceId}:${editingId}:${confirmDeleteId}`;
+    html = renderWorkspaces(s);
+  } else if (tab?.view === "settings") {
+    key = `settings:${s.theme}`;
+    html = renderSettings(s);
+  }
+  if (key === renderedKey) return;
+  renderedKey = key;
+  // 名前の入力欄に打っている途中なら、打った文字と選択を、描き直したあとに戻す
+  const typing = document.activeElement;
+  const kept =
+    typing instanceof HTMLInputElement && typing.classList.contains("ws-name")
+      ? { id: typing.dataset.id, value: typing.value, start: typing.selectionStart, end: typing.selectionEnd }
+      : null;
+  screenEl.innerHTML = html;
+  const input = screenEl.querySelector<HTMLInputElement>(".ws-name");
+  if (!input) return;
+  if (kept && kept.id === input.dataset.id) {
+    input.value = kept.value;
+    input.focus();
+    input.setSelectionRange(kept.start, kept.end);
+  } else {
+    // 編集を始めたら、名前の入力欄へ
+    input.focus();
+    input.select();
+  }
+}
+
+onState((next) => {
+  // 新しく作ったワークスペースは、そのまま名前と色の編集にする
+  if (knownIds) {
+    const created = next.workspaces.find((w) => !knownIds!.has(w.id));
+    if (created) {
+      editingId = created.id;
+      knownIds = null;
+    }
+  }
+  if (next.screen !== "workspaces") {
+    editingId = null;
+    confirmDeleteId = null;
+  }
+  state = next;
+  render();
+});
+
+// ---- 入力を受ける ----
+
+/** 名前の入力欄の値を送る(変わっていれば) */
+function commitName(input: HTMLInputElement): void {
+  const id = Number(input.dataset.id);
+  const name = input.value.trim();
+  const current = state?.workspaces.find((w) => w.id === id)?.name;
+  if (name && name !== current) report(send("workspace/rename", { id, name }));
+}
+
+function stopEditing(): void {
+  const input = screenEl.querySelector<HTMLInputElement>(".ws-name");
+  if (input) {
+    commitName(input);
+    input.blur();
+  }
+  editingId = null;
+  confirmDeleteId = null;
+  render();
+}
+
+document.addEventListener("click", (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-action]");
+  if (!el || el.disabled) return;
+  const id = Number(el.dataset.id);
+  switch (el.dataset.action) {
+    case "switch":
+      report(send("workspace/switch", { id }));
+      break;
+    case "edit":
+      editingId = id;
+      confirmDeleteId = null;
+      render();
+      break;
+    case "done":
+      stopEditing();
+      break;
+    case "color":
+      report(send("workspace/color", { id, color: el.dataset.color! }));
+      break;
+    case "delete":
+      if (confirmDeleteId === id) {
+        confirmDeleteId = null;
+        editingId = null;
+        report(send("workspace/delete", { id }));
+      } else {
+        confirmDeleteId = id;
+        render();
+      }
+      break;
+    case "new":
+      knownIds = new Set(state?.workspaces.map((w) => w.id) ?? []);
+      report(send("workspace/new"));
+      break;
+  }
+});
+
+// 編集欄のボタン(色・消す・完了)を押しても、名前の入力欄から焦点を外さない。
+// 外すと名前が送られて描き直しが入り、押したボタンが差し替わって、クリックが届かなくなるため
+document.addEventListener("mousedown", (e) => {
+  if ((e.target as HTMLElement).closest(".ws-editor button")) e.preventDefault();
+});
+
+// 名前の入力: Enter で決める・Esc で戻す・焦点が外れたら決める
+document.addEventListener("keydown", (e) => {
+  const target = e.target as HTMLElement;
+  if (target.classList.contains("ws-name")) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      stopEditing();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      (target as HTMLInputElement).value = state?.workspaces.find((w) => w.id === editingId)?.name ?? "";
+      stopEditing();
+    }
+    return;
+  }
+  if (state?.screen !== "workspaces") return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (editingId !== null) stopEditing();
+    else report(send("screen", { name: "none" }));
+  } else if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const w = state.workspaces[Number(e.key) - 1];
+    if (w) {
+      e.preventDefault();
+      report(send("workspace/switch", { id: w.id }));
+    }
+  }
+});
+
+document.addEventListener("focusout", (e) => {
+  const target = e.target as HTMLElement;
+  if (target instanceof HTMLInputElement && target.classList.contains("ws-name")) {
+    commitName(target);
+  }
+});
 
 document.addEventListener("change", (e) => {
   const el = e.target as HTMLInputElement;

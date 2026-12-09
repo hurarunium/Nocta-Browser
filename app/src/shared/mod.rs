@@ -11,6 +11,8 @@ pub mod keyboard;
 pub mod navigation;
 pub mod scheme;
 pub mod state;
+pub mod store;
+pub mod tabs;
 pub mod ui_thread;
 pub mod window;
 
@@ -76,6 +78,11 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
 
     let root = profile_dir().expect("プロフィールの置き場所を決められませんでした");
     let profile = root.join("Default");
+
+    // 保存していた設定・ワークスペース・タブを読み込む(窓は、メッセージループの中で、この値から作る)
+    let loaded = store::open(&root);
+    state::apply_settings(&loaded.settings);
+    tabs::restore(loaded.session);
     let settings = Settings {
         no_sandbox: !cfg!(feature = "sandbox") as _,
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
@@ -87,6 +94,7 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         // そのときは、本体が窓を前に出すので、何もせず静かに終わる
         let notified = sys::cef_resultcode_t::CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED as i32;
         if get_exit_code() as i32 == notified {
+            store::close();
             return;
         }
         panic!("CEFを初期化できませんでした(終了コード {})", get_exit_code());
@@ -98,4 +106,6 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
 
     run_message_loop();
     shutdown();
+    // 書き残しの保存を書き終えてから終わる
+    store::close();
 }

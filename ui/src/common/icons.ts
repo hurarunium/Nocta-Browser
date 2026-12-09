@@ -21,6 +21,7 @@ const PATHS = {
   zoomIn: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20M8 10.5h5M10.5 8v5"/>',
   zoomOut: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20M8 10.5h5"/>',
   code: '<path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;

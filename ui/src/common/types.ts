@@ -11,23 +11,51 @@ export interface TabState {
   id: number;
   url: string;
   title: string;
+  /** ファビコンのURL(無ければ空) */
+  favicon: string;
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   view: TabView;
+  /** ブラウザを閉じて、URL・タイトル・ファビコンだけを残しているか(眠らせたタブ) */
+  asleep: boolean;
 }
 
-/** メニューの窓に出している部品 */
-export interface PopoverState {
-  kind: "menu";
+/** ワークスペース(一覧に出す分だけ。タブの中身は、いまのワークスペースの分だけ tabs に入る) */
+export interface WorkspaceState {
+  id: number;
+  name: string;
+  color: string;
+  tabCount: number;
+  /** はじめの3つのタブのタイトル */
+  tabTitles: string[];
 }
+
+/** メニューの窓に出している部品。tabMenu はタブの右クリックのメニュー(tabId のタブについて) */
+export interface PopoverState {
+  kind: "menu" | "tabMenu";
+  tabId: number;
+}
+
+/** ページの場所いっぱいに出す、タブに属さない画面 */
+export type ScreenName = "workspaces";
 
 export interface AppState {
   os: Os;
   maximized: boolean;
   theme: Theme;
   activeTabId: number;
+  /** いまのワークスペースのタブ(並び順) */
   tabs: TabState[];
+  /** 画面分割で並べている2つのタブ(左, 右) */
+  split: [number, number] | null;
+  workspaces: WorkspaceState[];
+  activeWorkspaceId: number;
+  /** ワークスペースに選べる色 */
+  workspaceColors: string[];
+  screen: ScreenName | null;
+  /** 閉じたタブを開き直せるか */
+  canReopenTab: boolean;
   popover: PopoverState | null;
   /** 左の帯の幅(CSSのpx) */
   sideWidth: number;
@@ -35,11 +63,11 @@ export interface AppState {
 }
 
 /** 一度きりの知らせ(状態には残さないもの) */
-export interface AppEvent {
+export type AppEvent =
   /** ジェスチャーをしたときの、吹き出しの文字(例: 「← 戻る」) */
-  kind: "gesture";
-  text: string;
-}
+  | { kind: "gesture"; text: string }
+  /** URL欄へ移る(新しいタブ・Ctrl+L) */
+  | { kind: "focusAddress" };
 
 declare global {
   interface Window {

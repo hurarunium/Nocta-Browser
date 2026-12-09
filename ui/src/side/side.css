@@ -25,6 +25,8 @@ body {
 }
 
 .tab {
+  position: relative;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -56,10 +58,93 @@ body {
 }
 
 .tab-lead {
+  position: relative;
   display: grid;
   flex: none;
   width: 16px;
   height: 16px;
+}
+
+/* 眠らせたタブ(ブラウザを閉じて、URL・タイトル・ファビコンだけ残しているもの)は、少し薄く */
+.tab.asleep .fav {
+  opacity: 0.6;
+}
+
+/* 閉じるボタン。ふだんはファビコンを出し、タブに乗ったときだけ入れ替える */
+.tab-close {
+  position: absolute;
+  inset: -3px;
+  display: none;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--muted);
+}
+
+.tab-close .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.tab:hover .tab-close {
+  display: grid;
+}
+
+.tab:hover .tab-lead .fav {
+  visibility: hidden;
+}
+
+.tab-close:hover {
+  background: var(--line);
+  color: var(--text);
+}
+
+/* タブのドラッグ: 動かしているタブを薄くし、入れる位置に線を出す */
+.tab.dragging {
+  opacity: 0.45;
+}
+
+.tab.drop-before::after,
+.tab.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.tab.drop-before::after {
+  top: -1.5px;
+}
+
+.tab.drop-after::after {
+  bottom: -1.5px;
+}
+
+body.dragging-tab {
+  cursor: grabbing;
+}
+
+/* 分割で並べている2つのタブを、左の線でつなぐ */
+.tab.in-split::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  width: 2px;
+  background: var(--accent);
+}
+
+.tab.split-top::before {
+  top: 8px;
+  bottom: -1px;
+  border-radius: 2px 2px 0 0;
+}
+
+.tab.split-bottom::before {
+  top: 0;
+  bottom: 8px;
+  border-radius: 0 0 2px 2px;
 }
 
 .tab.loading .fav {
@@ -90,6 +175,32 @@ body {
   color: var(--accent);
 }
 
+/* ページのファビコン(画像) */
+.fav-img {
+  background: none;
+  object-fit: contain;
+}
+
+.new-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+
+.new-tab:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.spacer {
+  flex: 1;
+}
+
 /* 右端のつまみ。ドラッグで帯の幅を変える(帯の外へ出ても動きを受けられるよう、ポインタを捕まえる) */
 .resize {
   position: fixed;
@@ -104,4 +215,8 @@ body {
 .resize.dragging {
   background: var(--accent);
   opacity: 0.4;
+}
+
+.fav-blank {
+  color: var(--faint);
 }

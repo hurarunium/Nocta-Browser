@@ -1,6 +1,6 @@
 // 上の帯(窓の幅いっぱいの画面用のブラウザ)のスクリプト。完成図(src/mockup/main.ts)の上の帯を、本物に移したもの。
 // 状態は裏側から受け取り(onState)、操作は依頼として裏側へ送る(send)。
-// Phase 2 は1つのタブで、移動・検索・戻る・進む・再読み込み・メニューまで。
+// いまのタブ(分割中は焦点のある側)について、移動・検索・戻る・進む・再読み込み・メニューを扱う。
 
 import "../common/base.css";
 import "./top.css";
@@ -62,9 +62,9 @@ const bubbleEl = formEl.querySelector<HTMLElement>(".gesture-bubble")!;
 const progressEl = toolbarEl.querySelector<HTMLElement>(".progress")!;
 const maximizeEl = toolbarEl.querySelector<HTMLButtonElement>(".win-btn.maximize");
 
-/** URL欄に出す文字。Webのページでないとき(設定・空白のページ)は空にする */
+/** URL欄に出す文字。Webのページでないとき(設定・ワークスペースの画面・空白のページ)は空にする */
 function addressOf(tab: TabState | undefined): string {
-  if (!tab || tab.view !== "web" || tab.url === "about:blank") return "";
+  if (!tab || state?.screen || tab.view !== "web" || tab.url === "about:blank") return "";
   return tab.url;
 }
 
@@ -73,7 +73,8 @@ function render(): void {
   applyTheme(state.theme);
   // 読み込み中の線を、ページの場所の上だけに出すため、左の帯の幅を知っておく
   document.documentElement.style.setProperty("--strip-width", `${state.sideWidth}px`);
-  const tab = activeTab();
+  // ワークスペースの画面を出している間は、ページの操作はしない
+  const tab = state.screen ? undefined : activeTab();
   backEl.disabled = !tab?.canGoBack;
   forwardEl.disabled = !tab?.canGoForward;
   reloadEl.disabled = tab?.view !== "web";
@@ -145,7 +146,12 @@ document.addEventListener("contextmenu", (e) => {
 let bubbleTimer = 0;
 
 window.__noctaEvent = (event) => {
-  if (event.kind !== "gesture") return;
+  if (event.kind === "focusAddress") {
+    // 新しいタブ・Ctrl+L: URL欄へ移り、全体を選ぶ(裏側が、先にこの帯へ焦点を移している)
+    inputEl.focus();
+    inputEl.select();
+    return;
+  }
   bubbleEl.textContent = event.text;
   bubbleEl.classList.add("show");
   clearTimeout(bubbleTimer);

@@ -5,6 +5,7 @@ use super::inject::GESTURE_MESSAGE;
 use super::keyboard::AppKeyboardHandler;
 use super::navigation;
 use super::state::{self, Role};
+use super::tabs;
 use super::ui_thread;
 use super::window;
 use cef::*;
@@ -36,6 +37,10 @@ wrap_client! {
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(NoctaContextMenuHandler::new(self.role))
+        }
+
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(NoctaFocusHandler::new(self.role, self.tab_id))
         }
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
@@ -81,9 +86,19 @@ fn arrows_of(dirs: &str) -> String {
 }
 
 /// ジェスチャーを動かし、上の帯の吹き出しに、何をしたかを出す(線は描かない。設計書「ジェスチャー」)。
-/// 割り当てを設定で変えられるようにするのは Phase 5。いまは既定のうち、1つのタブでできるものだけ
+/// 割り当てを設定で変えられるようにするのは Phase 5。いまは既定の5つ(完成図の DEFAULT_SETTINGS)
 fn run_gesture(dirs: &str) {
     let label = match dirs {
+        "DR" => {
+            if let Some(tab) = state::active_tab() {
+                tabs::close(tab.id);
+            }
+            "タブを閉じる"
+        }
+        "D" => {
+            tabs::open_new();
+            "新しいタブ"
+        }
         "L" => {
             navigation::go_back();
             "戻る"
@@ -128,10 +143,26 @@ wrap_display_handler! {
             let is_main = frame.is_some_and(|frame| frame.is_main() != 0);
             if self.role == Role::Page && is_main {
                 let url = url.map(CefString::to_string).unwrap_or_default();
-                state::update_tab(self.tab_id, |tab| tab.url = url);
+                let favicon = favicon_of(&url);
+                state::update_tab(self.tab_id, |tab| {
+                    tab.url = url;
+                    tab.favicon = favicon;
+                });
             }
         }
     }
+}
+
+/// ページのファビコンのURL。サイトの直下の favicon.ico を使う(読めなければ、左の帯が頭文字に差し替える)。
+/// on_favicon_urlchange で届く一覧(CefStringList)は、cef 158.0.0 では空で届き、直接数えると落ちたので使わない(12/09)
+fn favicon_of(url: &str) -> String {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return String::new();
+    }
+    let after_scheme = url.find("://").map_or(0, |i| i + 3);
+    let end = url[after_scheme..].find(['/', '?', '#']).map_or(url.len(), |i| after_scheme + i);
+    format!("{}/favicon.ico", &url[..end])
 }
 
 wrap_load_handler! {
@@ -206,6 +237,29 @@ wrap_context_menu_handler! {
     }
 }
 
+wrap_focus_handler! {
+    struct NoctaFocusHandler {
+        role: Role,
+        tab_id: u32,
+    }
+
+    impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            // 分割中に、もう一方のページを押したら、そちらを「いまのタブ」にする
+            if self.role == Role::Page {
+                let tab = self.tab_id;
+                ui_thread::post(move || tabs::focus_pane(tab));
+            }
+        }
+    }
+}
+
+/// ページが開こうとした新しい窓を、新しいタブとして開くか。ページで開いてよい方式だけ
+fn openable(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower == "about:blank"
+}
+
 wrap_life_span_handler! {
     struct NoctaLifeSpanHandler {
         role: Role,
@@ -213,6 +267,37 @@ wrap_life_span_handler! {
     }
 
     impl LifeSpanHandler {
+        // リンクの新しいタブ(target=_blank・window.open・Ctrl+クリック・中ボタン)は、新しい窓を作らずに止め、
+        // 開いたタブの右に、新しいタブとして開く(設計書「タブとワークスペース」)
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: ::std::os::raw::c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: ::std::os::raw::c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            if self.role != Role::Page {
+                // 画面用のブラウザからは、新しい窓を開かない
+                return 1;
+            }
+            let url = target_url.map(CefString::to_string).unwrap_or_default();
+            if openable(&url) {
+                let background = target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB;
+                let opener = self.tab_id;
+                ui_thread::post(move || tabs::open_from_page(opener, &url, background));
+            }
+            1
+        }
+
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             debug_assert_ne!(currently_on(ThreadId::UI), 0);
             let Some(browser) = browser else { return };
@@ -221,9 +306,25 @@ wrap_life_span_handler! {
             state::broadcast();
         }
 
+        // ブラウザを閉じる用意ができたとき。既定(0を返す)では、CEF が親の窓に「閉じる」を送り、窓ごと閉じに行く。
+        // タブのページは窓を閉じずに、ページの場所からビューを外して閉じ終える(外すと on_before_close が来る)。
+        // 窓を閉じる途中は、既定のまま窓を閉じる
+        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            if self.role != Role::Page || state::is_closing() {
+                return 0;
+            }
+            if let Some(browser) = browser {
+                window::page_closed(browser);
+            }
+            1
+        }
+
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             debug_assert_ne!(currently_on(ThreadId::UI), 0);
             let Some(browser) = browser else { return };
+            if self.role == Role::Page {
+                window::page_closed(browser);
+            }
             if state::remove_browser(browser) == 0 {
                 // すべて閉じたら、アプリを終える
                 quit_message_loop();

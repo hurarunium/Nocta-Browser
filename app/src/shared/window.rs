@@ -8,8 +8,8 @@
 //! └ 本体(横の箱、伸びる)
 //!    ├ 左の帯(Role::Side。幅は帯の幅、伸びない)
 //!    └ ページの場所(横の箱、伸びる)
-//!       ├ ページ(Role::Page。伸びる)
-//!       └ 画面(Role::Screen。設定など。ふだんは隠す)
+//!       ├ ページ(Role::Page。タブごとに1つ。表示するタブ(分割中は2つ)だけを見せ、ほかは隠す)
+//!       └ 画面(Role::Screen。設定・ワークスペース。ふだんは隠す)
 //! メニューの窓(親の窓の子の、枠なしの小さな別の窓。中は Role::Menu)
 //! ```
 //!
@@ -17,7 +17,7 @@
 
 use super::client::BrowserClient;
 use super::scheme::{self, UiSchemeHandlerFactory};
-use super::state::{self, FIRST_TAB, Popover, PopoverKind, Role, TabView};
+use super::state::{self, Popover, PopoverKind, Role};
 use cef::*;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -29,18 +29,20 @@ use std::time::{Duration, Instant};
 /// - Alloyの窓には、Chromeの形のブラウザを置けない(Cannot add Chrome style BrowserView to Alloy style Window)
 const STYLE: RuntimeStyle = RuntimeStyle::ALLOY;
 
-/// 最初にページで開くURL(ホームは Phase 4)
-const START_URL: &str = "https://www.google.com/";
 const TOP_URL: &str = "app://ui/top.html";
 const SIDE_URL: &str = "app://ui/side.html";
 const SCREEN_URL: &str = "app://ui/screen.html";
 const MENU_URL: &str = "app://ui/menu.html";
 
 /// 上の帯の高さ(CSSの --titlebar-height と同じ)
-const TOP_HEIGHT: i32 = 40;
+pub const TOP_HEIGHT: i32 = 40;
 
 /// 画面用のブラウザの、描く前の地の色(暗い配色の帯の色。ui の CSS の --strip)。白く光らないようにする
 const UI_BACKGROUND: u32 = 0xFF0A101B;
+
+/// 分割で並べた2つのページの間の幅と、そこに見える地の色(ui の CSS の --line)
+const SPLIT_GAP: i32 = 2;
+const SPLIT_GAP_COLOR: u32 = 0xFF1C2638;
 
 /// メニューを開く位置を、窓の端からこれだけ離す
 const POPOVER_MARGIN: i32 = 8;
@@ -61,7 +63,10 @@ struct Ui {
     side_view: Option<BrowserView>,
     /// ページの場所(ページと画面を並べる箱)
     pages_panel: Option<Panel>,
-    page_view: Option<BrowserView>,
+    /// ページ用のブラウザのビュー(タブの番号と組)。眠っていないタブの分だけある
+    page_views: Vec<(u32, BrowserView)>,
+    /// 閉じている途中のページのビュー(ブラウザの番号と組)。閉じる用意ができる(do_close)まで、ページの場所に隠して持っておく
+    closing_views: Vec<(i32, BrowserView)>,
     screen_view: Option<BrowserView>,
     menu_window: Option<Window>,
     /// メニューの窓が閉じた時刻と、閉じた部品
@@ -169,13 +174,11 @@ fn build(window: &Window) {
     let Some(pages_panel) = panel_create(None) else { return };
     add_to_box(&body, &row, &mut View::from(&pages_panel), 1);
 
-    // ページの場所: 横の箱 [ページ / 画面]。画面は、ページの代わりに出すときだけ見せる
-    let Some(pages_row) = pages_panel.set_to_box_layout(Some(&box_settings(true))) else { return };
-    state::add_tab(FIRST_TAB, START_URL);
-    let page_view = create_view(Role::Page, FIRST_TAB, START_URL);
-    if let Some(page) = page_view.as_ref() {
-        add_to_box(&pages_panel, &pages_row, &mut View::from(page), 1);
-    }
+    // ページの場所: 横の箱 [画面 / ページ…]。画面は、ページの代わりに出すときだけ見せる。
+    // ページ用のブラウザは、組み立てたあと sync_pages で、眠っていないタブの分だけ作る
+    let pages_settings = BoxLayoutSettings { between_child_spacing: SPLIT_GAP, ..box_settings(true) };
+    let Some(pages_row) = pages_panel.set_to_box_layout(Some(&pages_settings)) else { return };
+    View::from(&pages_panel).set_background_color(SPLIT_GAP_COLOR);
     let screen_view = create_view(Role::Screen, 0, SCREEN_URL);
     if let Some(screen) = screen_view.as_ref() {
         let mut view = View::from(screen);
@@ -187,9 +190,9 @@ fn build(window: &Window) {
         ui.window = Some(window.clone());
         ui.side_view = side_view;
         ui.pages_panel = Some(pages_panel);
-        ui.page_view = page_view;
         ui.screen_view = screen_view;
     });
+    sync_pages();
 
     // メニューの窓(はじめは隠しておく。部品を開くときに見せる)
     let menu_view = create_view(Role::Menu, 0, MENU_URL);
@@ -223,29 +226,134 @@ fn set_window_icons(window: &Window) {
 
 // ---- 画面からの依頼で動かす(UIのスレッド) ----------------------------------
 
-/// いまのタブに合わせて、ページの場所にページか画面(設定など)を出す
-pub fn refresh_tab_view() {
-    let web = state::active_tab().is_none_or(|tab| tab.view == TabView::Web);
+/// 状態に合わせて、ページ用のブラウザを作り・閉じ・見せる・隠す(tabs.rs が値を変えたあとに呼ぶ)。
+/// - いまのワークスペースの、眠っていないタブには、ブラウザを作る
+/// - それ以外のタブのブラウザは閉じる
+/// - 表示するタブ(分割中は2つ)だけを、左から順に見せる。画面(設定・ワークスペース)を出すときは、ページはすべて隠す
+pub fn sync_pages() {
+    let (wanted, visible, show_screen) = state::with_model(|m| {
+        let wanted: Vec<(u32, String)> = m
+            .workspace()
+            .map(|w| {
+                w.tabs
+                    .iter()
+                    .filter_map(|id| m.tab(*id))
+                    .filter(|tab| !tab.asleep)
+                    .map(|tab| (tab.id, tab.url.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        (wanted, m.visible_tabs(), m.shows_screen())
+    });
+
+    // 要らなくなったブラウザを閉じる
+    let stale: Vec<u32> = UI.with_borrow(|ui| {
+        ui.page_views.iter().map(|(id, _)| *id).filter(|id| !wanted.iter().any(|(w, _)| w == id)).collect()
+    });
+    for id in stale {
+        close_page(id);
+    }
+
+    // 足りないブラウザを作る(作るときは UI を借りるので、借りたまま作らない)
+    let missing: Vec<(u32, String)> = UI.with_borrow(|ui| {
+        wanted.iter().filter(|(id, _)| !ui.page_views.iter().any(|(v, _)| v == id)).cloned().collect()
+    });
+    for (id, url) in missing {
+        let Some(view) = create_view(Role::Page, id, &url) else { continue };
+        let Some(panel) = UI.with_borrow(|ui| ui.pages_panel.clone()) else { return };
+        let mut child = View::from(&view);
+        // 作ったばかりのブラウザは、見せるまで隠しておく
+        child.set_visible(0);
+        panel.add_child_view(Some(&mut child));
+        if let Some(layout) = panel.get_layout().and_then(|l| l.as_box_layout()) {
+            layout.set_flex_for_view(Some(&mut child), 1);
+        }
+        UI.with_borrow_mut(|ui| ui.page_views.push((id, view)));
+    }
+
+    // 見せる・隠す。見せるページは、左から順に並べる
     UI.with_borrow(|ui| {
-        if let Some(page) = ui.page_view.as_ref() {
-            View::from(page).set_visible(web as i32);
+        let Some(panel) = ui.pages_panel.as_ref() else { return };
+        for (id, view) in &ui.page_views {
+            let show = !show_screen && visible.contains(id);
+            View::from(view).set_visible(show as i32);
+        }
+        for (index, id) in visible.iter().enumerate() {
+            if let Some((_, view)) = ui.page_views.iter().find(|(v, _)| v == id) {
+                panel.reorder_child_view(Some(&mut View::from(view)), index as i32);
+            }
         }
         if let Some(screen) = ui.screen_view.as_ref() {
-            View::from(screen).set_visible((!web) as i32);
+            View::from(screen).set_visible(show_screen as i32);
         }
-        if let Some(panel) = ui.pages_panel.as_ref() {
-            panel.layout();
-        }
+        panel.layout();
     });
+}
+
+/// タブのページ用のブラウザを閉じる(タブを閉じた・眠らせたとき)。
+/// ビューは隠して持っておき、閉じ終わったら(page_closed)ページの場所から外す
+pub fn close_page(tab: u32) {
+    let view = UI.with_borrow_mut(|ui| {
+        let at = ui.page_views.iter().position(|(id, _)| *id == tab)?;
+        Some(ui.page_views.remove(at).1)
+    });
+    let browser = state::tab_browser(tab).or_else(|| view.as_ref().and_then(|view| view.browser()));
+    if let Some(view) = view {
+        View::from(&view).set_visible(0);
+        match browser.as_ref() {
+            Some(browser) => UI.with_borrow_mut(|ui| ui.closing_views.push((browser.identifier(), view))),
+            // まだブラウザができていないビューは、そのまま外す
+            None => remove_from_pages(&view),
+        }
+    }
+    if let Some(host) = browser.and_then(|b| b.host()) {
+        host.close_browser(1);
+    }
+}
+
+/// ページ用のブラウザを閉じる用意ができたとき(client.rs の do_close から)と、閉じ終わったとき(on_before_close から)。
+/// 隠して持っていたビューを外す。外すと、CEF がブラウザを閉じ終える
+pub fn page_closed(browser: &Browser) {
+    let id = browser.identifier();
+    let view = UI.with_borrow_mut(|ui| {
+        let at = ui.closing_views.iter().position(|(b, _)| *b == id)?;
+        Some(ui.closing_views.remove(at).1)
+    });
+    if let Some(view) = view {
+        // 通知の中で外さず、あとで外す
+        crate::shared::ui_thread::post(move || remove_from_pages(&view));
+    }
+}
+
+fn remove_from_pages(view: &BrowserView) {
+    if let Some(panel) = UI.with_borrow(|ui| ui.pages_panel.clone()) {
+        panel.remove_child_view(Some(&mut View::from(view)));
+        panel.layout();
+    }
+}
+
+/// タブのページ用のブラウザ。できたばかりで、まだ覚えていないときは、ビューから取る
+pub fn tab_browser(tab: u32) -> Option<Browser> {
+    state::tab_browser(tab).or_else(|| {
+        UI.with_borrow(|ui| ui.page_views.iter().find(|(id, _)| *id == tab).and_then(|(_, view)| view.browser()))
+    })
 }
 
 /// ページの場所に出しているもの(ページか画面)に、キーの入力を移す
 pub fn focus_content() {
-    let web = state::active_tab().is_none_or(|tab| tab.view == TabView::Web);
-    let browser = if web { state::page_browser() } else { state::ui_browser(Role::Screen) };
+    let (screen, active) = state::with_model(|m| (m.shows_screen(), m.active_tab_id()));
+    let browser = if screen { state::ui_browser(Role::Screen) } else { active.and_then(tab_browser) };
     if let Some(host) = browser.and_then(|b| b.host()) {
         host.set_focus(1);
     }
+}
+
+/// URL欄へ移る(新しいタブ・Ctrl+L)。上の帯に焦点を移し、URL欄を選ぶよう知らせる
+pub fn focus_address() {
+    if let Some(host) = state::ui_browser(Role::Top).and_then(|b| b.host()) {
+        host.set_focus(1);
+    }
+    state::notify(serde_json::json!({ "kind": "focusAddress" }));
 }
 
 /// 左の帯の幅を変え、並べ直す
@@ -264,20 +372,21 @@ pub fn set_side_width(width: i32) {
 }
 
 /// メニューの窓に部品を開く。大きさは、メニューの画面が状態を受け取って測り、送ってくる(size_popover)
-pub fn open_popover(kind: PopoverKind, x: i32, y: i32) {
+pub fn open_popover(kind: PopoverKind, x: i32, y: i32, tab: u32) {
     let just_closed = UI.with_borrow(|ui| {
         ui.popover_closed.is_some_and(|(closed, at)| closed == kind && at.elapsed() < REOPEN_GUARD)
     });
     if just_closed {
         return;
     }
-    if let Some(Popover { kind: open, .. }) = state::popover()
+    if let Some(Popover { kind: open, tab: open_tab, .. }) = state::popover()
         && open == kind
+        && open_tab == tab
     {
         close_popover();
         return;
     }
-    state::set_popover(Some(Popover { kind, x, y }));
+    state::set_popover(Some(Popover { kind, x, y, tab }));
 }
 
 /// メニューの画面が測った、部品の大きさに合わせて、メニューの窓を見せる

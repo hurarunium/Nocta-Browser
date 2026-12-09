@@ -102,3 +102,243 @@ body {
 .info dd {
   margin: 0;
 }
+
+/* ---- ワークスペースの画面 ----
+   完成図はページの上に幕を掛けたモーダル。幕は掛けられないので、ページの場所いっぱいの画面の中ほどに、同じ見た目の枠を置く */
+
+.ws-screen {
+  min-height: 100%;
+  padding: 12vh 16px 32px;
+  background: var(--bg);
+}
+
+.ws-panel {
+  width: min(440px, 100%);
+  margin: 0 auto;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--strip);
+}
+
+.ws-panel h2 {
+  margin: 2px 4px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ws-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ws-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ws-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.ws-row:hover,
+.ws-row:focus-visible {
+  outline: none;
+  background: var(--surface-2);
+}
+
+.ws-row.active {
+  background: color-mix(in srgb, var(--ws) 12%, transparent);
+}
+
+.ws-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ws);
+}
+
+.ws-row-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ws-row-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.ws-row-count {
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.ws-row-tabs {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ws-row kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--faint);
+  font: 11px ui-monospace, monospace;
+}
+
+/* 名前と色を変えるボタン(行に乗ったときだけ目立たせる) */
+.ws-edit {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 7px;
+  color: var(--faint);
+}
+
+.ws-line:hover .ws-edit,
+.ws-edit:focus-visible {
+  color: var(--muted);
+}
+
+.ws-edit:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* 名前と色を変える欄 */
+.ws-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--ws) 45%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ws) 6%, transparent);
+}
+
+.ws-name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ws-name {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.ws-name:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.ws-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ws);
+}
+
+.swatch.on {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.swatch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ws-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pop-btn {
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+}
+
+.pop-btn:hover {
+  background: var(--surface-2);
+}
+
+.pop-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pop-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+
+.pop-btn.danger {
+  color: #e27b8f;
+}
+
+.pop-btn.danger.confirm {
+  border-color: #e27b8f;
+  background: rgba(226, 123, 143, 0.12);
+}
+
+.ws-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.ws-new:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ws-hint {
+  margin: 10px 4px 0;
+  color: var(--faint);
+  font-size: 11px;
+}

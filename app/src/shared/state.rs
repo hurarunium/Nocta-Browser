@@ -1,10 +1,12 @@
 //! アプリの状態の正本(設計書「画面と裏側のやり取り」)。
 //! 画面(上の帯・左の帯・画面・メニュー)は表示と依頼だけを持ち、裏側が状態を変えるたびに、まとめて1つのJSONで送る(帰り)。
-//! Phase 2 ではタブは1つ。タブ・ワークスペースを増やすのは Phase 3。
+//! タブ・ワークスペースを変える手順は tabs.rs。ここは値の置き場と、画面への送り。
 
+use super::store::{self, SavedTab, SavedWorkspace, Session};
 use super::ui_thread;
 use cef::*;
 use serde_json::json;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 /// ブラウザの役割
@@ -14,7 +16,7 @@ pub enum Role {
     Top,
     /// 左の帯(app://ui/side.html)。裏側への入口を持つ
     Side,
-    /// ページの場所に、ページの代わりに出す画面(app://ui/screen.html)。設定など。裏側への入口を持つ
+    /// ページの場所に、ページの代わりに出す画面(app://ui/screen.html)。設定・ワークスペース。裏側への入口を持つ
     Screen,
     /// メニューなどの浮かぶ部品を出す、別の小さな窓の中の画面(app://ui/menu.html)。裏側への入口を持つ
     Menu,
@@ -38,6 +40,28 @@ pub enum TabView {
     Settings,
 }
 
+/// ページの場所いっぱいに出す、タブに属さない画面
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    /// ワークスペースを選ぶ・作る・変える画面(完成図のモーダルを、ページの場所に描く)
+    Workspaces,
+}
+
+impl Screen {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "workspaces" => Some(Self::Workspaces),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Workspaces => "workspaces",
+        }
+    }
+}
+
 /// 配色
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Theme {
@@ -57,7 +81,7 @@ impl Theme {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::System => "system",
             Self::Dark => "dark",
@@ -71,12 +95,15 @@ impl Theme {
 pub enum PopoverKind {
     /// ロゴのメニュー
     Menu,
+    /// タブの右クリックのメニュー
+    TabMenu,
 }
 
 impl PopoverKind {
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "menu" => Some(Self::Menu),
+            "tabMenu" => Some(Self::TabMenu),
             _ => None,
         }
     }
@@ -84,6 +111,7 @@ impl PopoverKind {
     fn name(self) -> &'static str {
         match self {
             Self::Menu => "menu",
+            Self::TabMenu => "tabMenu",
         }
     }
 }
@@ -94,6 +122,8 @@ pub struct Popover {
     pub kind: PopoverKind,
     pub x: i32,
     pub y: i32,
+    /// タブの右クリックのメニューのときの、タブの番号(ほかは0)
+    pub tab: u32,
 }
 
 /// タブ1つの状態。値は、ページ用のブラウザの通知から裏側が持つ
@@ -102,22 +132,28 @@ pub struct Tab {
     pub id: u32,
     pub url: String,
     pub title: String,
+    /// ファビコンのURL(無ければ空)
+    pub favicon: String,
     pub loading: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub view: TabView,
+    /// ページ用のブラウザを閉じて、URL・タイトル・ファビコンだけを残しているか(眠らせたタブ。P-14)
+    pub asleep: bool,
 }
 
 impl Tab {
-    fn new(id: u32, url: &str) -> Self {
+    pub fn new(id: u32, url: &str) -> Self {
         Self {
             id,
             url: url.to_string(),
             title: String::new(),
-            loading: true,
+            favicon: String::new(),
+            loading: false,
             can_go_back: false,
             can_go_forward: false,
             view: TabView::Web,
+            asleep: true,
         }
     }
 
@@ -127,25 +163,139 @@ impl Tab {
             "id": self.id,
             "url": self.url,
             "title": if settings { "設定" } else { self.title.as_str() },
+            "favicon": if settings { "" } else { self.favicon.as_str() },
             "loading": self.loading && !settings,
             // 設定を開いているときの「戻る」は、設定を閉じてページへ戻る
             "canGoBack": self.can_go_back || settings,
             "canGoForward": self.can_go_forward && !settings,
             "view": if settings { "settings" } else { "web" },
+            "asleep": self.asleep,
         })
+    }
+
+    fn saved(&self) -> SavedTab {
+        SavedTab { url: self.url.clone(), title: self.title.clone(), favicon: self.favicon.clone() }
     }
 }
 
-/// 最初のタブの番号
-pub const FIRST_TAB: u32 = 1;
+/// ワークスペース1つ(P-14)。タブは番号で持ち、並びはこの順
+#[derive(Clone, Debug)]
+pub struct Workspace {
+    pub id: u32,
+    pub name: String,
+    pub color: String,
+    pub tabs: Vec<u32>,
+    /// 表示しているタブ(分割中は、焦点のある側)
+    pub active_tab: u32,
+    /// 画面分割で並べている2つのタブ(左, 右。P-15)
+    pub split: Option<(u32, u32)>,
+    /// タブを選んだ順(新しいものが末尾)。閉じたあとに「直前に見ていたタブ」へ移るのに使う
+    pub recent: Vec<u32>,
+}
+
+/// 閉じたタブ(開き直すため。P-22)
+#[derive(Clone, Debug)]
+pub struct ClosedTab {
+    pub url: String,
+    pub title: String,
+    pub favicon: String,
+    pub workspace: u32,
+    pub index: usize,
+}
+
+/// 閉じたタブを覚えておく数(設計書「閉じたタブを開き直す」)
+pub const CLOSED_TABS_MAX: usize = 20;
+
+/// ワークスペースの色(作るときに順に使い、ワークスペースの画面で選べる)
+pub const WORKSPACE_COLORS: [&str; 8] =
+    ["#5ed3a5", "#7aa2f7", "#c49be8", "#f7a26b", "#e27b8f", "#e5c56b", "#6fc6d9", "#9aa5b8"];
+
+/// 値の置き場。tabs.rs が手順として触る
+pub struct Model {
+    /// すべてのワークスペースのタブ
+    pub tabs: Vec<Tab>,
+    pub workspaces: Vec<Workspace>,
+    pub active_workspace: u32,
+    pub screen: Option<Screen>,
+    pub closed: VecDeque<ClosedTab>,
+    pub next_tab_id: u32,
+    pub next_workspace_id: u32,
+}
+
+impl Model {
+    pub fn tab(&self, id: u32) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    pub fn tab_mut(&mut self, id: u32) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)
+    }
+
+    pub fn workspace(&self) -> Option<&Workspace> {
+        self.workspaces.iter().find(|w| w.id == self.active_workspace)
+    }
+
+    pub fn workspace_mut(&mut self) -> Option<&mut Workspace> {
+        let id = self.active_workspace;
+        self.workspaces.iter_mut().find(|w| w.id == id)
+    }
+
+    /// タブの入っているワークスペース
+    pub fn workspace_of(&self, tab: u32) -> Option<&Workspace> {
+        self.workspaces.iter().find(|w| w.tabs.contains(&tab))
+    }
+
+    pub fn active_tab_id(&self) -> Option<u32> {
+        self.workspace().map(|w| w.active_tab)
+    }
+
+    pub fn alloc_tab_id(&mut self) -> u32 {
+        self.next_tab_id += 1;
+        self.next_tab_id
+    }
+
+    pub fn alloc_workspace_id(&mut self) -> u32 {
+        self.next_workspace_id += 1;
+        self.next_workspace_id
+    }
+
+    /// いまページの場所に出すタブ(分割中は2つ、左から)
+    pub fn visible_tabs(&self) -> Vec<u32> {
+        let Some(w) = self.workspace() else { return Vec::new() };
+        match w.split {
+            Some((a, b)) => vec![a, b],
+            None => vec![w.active_tab],
+        }
+    }
+
+    /// ページの代わりに画面のブラウザを出すか(ワークスペースの画面か、いまのタブが設定)
+    pub fn shows_screen(&self) -> bool {
+        self.screen.is_some()
+            || self.active_tab_id().and_then(|id| self.tab(id)).is_some_and(|tab| tab.view != TabView::Web)
+    }
+
+    fn session(&self) -> Session {
+        let workspaces = self
+            .workspaces
+            .iter()
+            .map(|w| SavedWorkspace {
+                name: w.name.clone(),
+                color: w.color.clone(),
+                tabs: w.tabs.iter().filter_map(|id| self.tab(*id)).map(Tab::saved).collect(),
+                active_tab: w.tabs.iter().position(|id| *id == w.active_tab).unwrap_or(0),
+            })
+            .collect();
+        let active_workspace = self.workspaces.iter().position(|w| w.id == self.active_workspace).unwrap_or(0);
+        Session { workspaces, active_workspace }
+    }
+}
 
 struct State {
     /// 画面用のブラウザ(役割と組)
     ui: Vec<(Role, Browser)>,
     /// ページ用のブラウザ(タブの番号と組)
     pages: Vec<(u32, Browser)>,
-    tabs: Vec<Tab>,
-    active_tab: u32,
+    model: Model,
     theme: Theme,
     popover: Option<Popover>,
     maximized: bool,
@@ -153,12 +303,18 @@ struct State {
     side_width: i32,
     /// 窓を閉じる途中か(ブラウザが1つ閉じるたびに、もう一度窓を閉じる)
     closing: bool,
+    /// 最後に保存を頼んだワークスペースとタブ(変わったときだけ保存する)
+    saved_session: Option<Session>,
 }
 
 /// 左の帯の幅の、はじめの値と、変えられる範囲(完成図の --strip-width と同じ)
 pub const SIDE_WIDTH: i32 = 252;
 pub const SIDE_WIDTH_MIN: i32 = 160;
 pub const SIDE_WIDTH_MAX: i32 = 480;
+
+/// 設定の表のキー
+const THEME_KEY: &str = "theme";
+const SIDE_WIDTH_KEY: &str = "side_width";
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -168,32 +324,63 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
     let state = guard.get_or_insert_with(|| State {
         ui: Vec::new(),
         pages: Vec::new(),
-        tabs: Vec::new(),
-        active_tab: FIRST_TAB,
+        model: Model {
+            tabs: Vec::new(),
+            workspaces: Vec::new(),
+            active_workspace: 0,
+            screen: None,
+            closed: VecDeque::new(),
+            next_tab_id: 0,
+            next_workspace_id: 0,
+        },
         theme: Theme::System,
         popover: None,
         maximized: false,
         side_width: SIDE_WIDTH,
         closing: false,
+        saved_session: None,
     });
     f(state)
 }
 
-// ---- タブ ----------------------------------------------------------------
-
-/// タブを足す(ページ用のブラウザを作る前に呼ぶ)
-pub fn add_tab(id: u32, url: &str) {
-    with_state(|state| state.tabs.push(Tab::new(id, url)));
+/// タブとワークスペースを触る(tabs.rs の手順から)。CEFの関数は呼ばないこと
+pub fn with_model<T>(f: impl FnOnce(&mut Model) -> T) -> T {
+    with_state(|state| f(&mut state.model))
 }
 
+// ---- 起動したとき --------------------------------------------------------------
+
+/// 保存していた設定(配色・帯の幅)を入れる
+pub fn apply_settings(settings: &[(String, String)]) {
+    with_state(|state| {
+        for (key, value) in settings {
+            match key.as_str() {
+                THEME_KEY => {
+                    if let Some(theme) = Theme::parse(value) {
+                        state.theme = theme;
+                    }
+                }
+                SIDE_WIDTH_KEY => {
+                    if let Ok(width) = value.parse::<i32>() {
+                        state.side_width = width.clamp(SIDE_WIDTH_MIN, SIDE_WIDTH_MAX);
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+// ---- タブ ----------------------------------------------------------------
+
 pub fn active_tab() -> Option<Tab> {
-    with_state(|state| state.tabs.iter().find(|tab| tab.id == state.active_tab).cloned())
+    with_model(|m| m.active_tab_id().and_then(|id| m.tab(id)).cloned())
 }
 
 /// タブの値を変え、画面に知らせる。変わらなければ知らせない
 pub fn update_tab(id: u32, f: impl FnOnce(&mut Tab)) {
-    let changed = with_state(|state| {
-        let Some(tab) = state.tabs.iter_mut().find(|tab| tab.id == id) else {
+    let changed = with_model(|m| {
+        let Some(tab) = m.tab_mut(id) else {
             return false;
         };
         let before = tab.to_json();
@@ -209,6 +396,7 @@ pub fn update_tab(id: u32, f: impl FnOnce(&mut Tab)) {
 
 pub fn set_theme(theme: Theme) {
     with_state(|state| state.theme = theme);
+    store::save_setting(THEME_KEY, theme.name());
     broadcast();
 }
 
@@ -237,6 +425,7 @@ pub fn set_side_width(width: i32) -> bool {
     let width = width.clamp(SIDE_WIDTH_MIN, SIDE_WIDTH_MAX);
     let changed = with_state(|state| std::mem::replace(&mut state.side_width, width) != width);
     if changed {
+        store::save_setting(SIDE_WIDTH_KEY, &width.to_string());
         broadcast();
     }
     changed
@@ -282,25 +471,67 @@ pub fn ui_browser(role: Role) -> Option<Browser> {
     with_state(|state| state.ui.iter().find(|(r, _)| *r == role).map(|(_, b)| b.clone()))
 }
 
+/// タブの、ページ用のブラウザ
+pub fn tab_browser(tab: u32) -> Option<Browser> {
+    with_state(|state| state.pages.iter().find(|(id, _)| *id == tab).map(|(_, b)| b.clone()))
+}
+
 /// いま表示しているタブの、ページ用のブラウザ
 pub fn page_browser() -> Option<Browser> {
-    with_state(|state| {
-        state.pages.iter().find(|(id, _)| *id == state.active_tab).map(|(_, b)| b.clone())
-    })
+    with_model(|m| m.active_tab_id()).and_then(tab_browser)
 }
 
 // ---- 画面へ知らせる(帰り) --------------------------------------------------
 
+/// ワークスペースの画面とメニューに出す、ワークスペースの一覧
+fn workspaces_json(m: &Model) -> serde_json::Value {
+    m.workspaces
+        .iter()
+        .map(|w| {
+            let titles: Vec<&str> = w
+                .tabs
+                .iter()
+                .filter_map(|id| m.tab(*id))
+                .take(3)
+                .map(|t| match () {
+                    _ if t.view == TabView::Settings => "設定",
+                    _ if t.url.is_empty() || t.url == "about:blank" => "新しいタブ",
+                    _ if t.title.is_empty() => t.url.as_str(),
+                    _ => t.title.as_str(),
+                })
+                .collect();
+            json!({
+                "id": w.id,
+                "name": w.name,
+                "color": w.color,
+                "tabCount": w.tabs.len(),
+                "tabTitles": titles,
+            })
+        })
+        .collect()
+}
+
 /// 状態をまとめたJSON(画面が受け取る形。ui/src/common/types.ts の AppState)
 pub fn state_json() -> String {
     with_state(|state| {
+        let m = &state.model;
+        let w = m.workspace();
+        let tabs: Vec<serde_json::Value> = w
+            .map(|w| w.tabs.iter().filter_map(|id| m.tab(*id)).map(Tab::to_json).collect())
+            .unwrap_or_default();
         json!({
             "os": if cfg!(target_os = "macos") { "mac" } else { "windows" },
             "maximized": state.maximized,
             "theme": state.theme.name(),
-            "activeTabId": state.active_tab,
-            "tabs": state.tabs.iter().map(Tab::to_json).collect::<Vec<_>>(),
-            "popover": state.popover.map(|p| json!({ "kind": p.kind.name() })),
+            "activeTabId": w.map_or(0, |w| w.active_tab),
+            "tabs": tabs,
+            "split": w.and_then(|w| w.split).map(|(a, b)| json!([a, b])),
+            "workspaces": workspaces_json(m),
+            "activeWorkspaceId": m.active_workspace,
+            "workspaceColors": WORKSPACE_COLORS,
+            "screen": m.screen.map(Screen::name),
+            "canReopenTab": !m.closed.is_empty(),
+            "popover": state.popover.map(|p| json!({ "kind": p.kind.name(), "tabId": p.tab })),
             "sideWidth": state.side_width,
             "version": {
                 "app": env!("CARGO_PKG_VERSION"),
@@ -327,8 +558,27 @@ fn call(browser: Option<Browser>, code: String) {
     });
 }
 
-/// 状態を、すべての画面用のブラウザに送る
+/// ワークスペースとタブが変わっていたら、保存を頼む。窓を閉じる途中は頼まない(閉じる前の形を残す)
+fn save_session_if_changed() {
+    let session = with_state(|state| {
+        if state.closing {
+            return None;
+        }
+        let session = state.model.session();
+        if state.saved_session.as_ref() == Some(&session) {
+            return None;
+        }
+        state.saved_session = Some(session.clone());
+        Some(session)
+    });
+    if let Some(session) = session {
+        store::save_session(session);
+    }
+}
+
+/// 状態を、すべての画面用のブラウザに送る。ワークスペースとタブが変わっていれば、保存も頼む
 pub fn broadcast() {
+    save_session_if_changed();
     let json = state_json();
     let browsers: Vec<Browser> = with_state(|state| state.ui.iter().map(|(_, b)| b.clone()).collect());
     let code = format!("window.__noctaState && window.__noctaState({json});");
@@ -337,7 +587,7 @@ pub fn broadcast() {
     }
 }
 
-/// 一度きりの知らせ(ジェスチャーの吹き出しなど)を、上の帯に送る
+/// 一度きりの知らせ(ジェスチャーの吹き出し・URL欄へ移るなど)を、上の帯に送る
 pub fn notify(event: serde_json::Value) {
     call(ui_browser(Role::Top), format!("window.__noctaEvent && window.__noctaEvent({event});"));
 }
