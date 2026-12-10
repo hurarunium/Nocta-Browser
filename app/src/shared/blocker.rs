@@ -42,14 +42,14 @@ const ADS: List = List {
     file: "easylist.txt",
     url: "https://easylist.to/easylist/easylist.txt",
     bundled: include_str!(concat!(env!("OUT_DIR"), "/easylist.txt")),
-    cache: "engine-ads.dat",
+    cache: "engine-ads-2.dat",
 };
 
 const TRACKERS: List = List {
     file: "easyprivacy.txt",
     url: "https://easylist.to/easylist/easyprivacy.txt",
     bundled: include_str!(concat!(env!("OUT_DIR"), "/easyprivacy.txt")),
-    cache: "engine-trackers.dat",
+    cache: "engine-trackers-2.dat",
 };
 
 /// 日本向けの広告の規則(EasyList は英語圏のサイトが中心で、日本の広告はほとんど止まらない)。
@@ -58,8 +58,11 @@ const JAPAN: List = List {
     file: "adguard-japanese.txt",
     url: "https://filters.adtidy.org/extension/ublock/filters/7.txt",
     bundled: include_str!(concat!(env!("OUT_DIR"), "/adguard-japanese.txt")),
-    cache: "engine-japan.dat",
+    cache: "engine-japan-2.dat",
 };
+
+/// 前の版の控えの名前(選択子を確かめずに読み解いたものなので、使わずに消す)
+const OLD_CACHES: [&str; 3] = ["engine-ads.dat", "engine-trackers.dat", "engine-japan.dat"];
 
 const LISTS: [&List; 3] = [&ADS, &TRACKERS, &JAPAN];
 
@@ -108,6 +111,10 @@ pub fn start(root: &Path, exceptions: Vec<String>) {
     *EXCEPTIONS.lock().expect("例外をロックできませんでした") = Some(exceptions.into_iter().collect());
     apply_settings();
     let dir = root.join("filters");
+    for old in OLD_CACHES {
+        // 無ければ何もしない
+        let _ = std::fs::remove_file(dir.join(old));
+    }
     let cached = load_cache(&dir);
     let spawned = std::thread::Builder::new().name("nocta-blocker".into()).spawn(move || refresh_loop(dir, cached));
     if let Err(e) = spawned {
@@ -347,8 +354,8 @@ pub fn cosmetic_css(frame_url: &str, page_url: &str, first: bool, classes: &[Str
     if selectors.is_empty() {
         return None;
     }
-    // 規則の区切り({ })を含むものは、ほかの規則を壊すので使わない
-    selectors.retain(|s| !s.contains(['{', '}']));
+    // 規則の区切り({ })を含むもの・@ で始まるもの(@import など)は、ほかの規則を壊したり、外の CSS を読んだりするので使わない
+    selectors.retain(|s| !s.contains(['{', '}']) && !s.trim_start().starts_with('@'));
     selectors.sort();
     selectors.dedup();
     Some(selectors.iter().map(|s| format!("{s}{{display:none!important}}\n")).collect())
