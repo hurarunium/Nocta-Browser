@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Nocta を、画面のビルドから起動できる形(bundle/Nocta.app)まで、まとめて作る(Mac)
-# 使い方: ./scripts/build.sh [--run]
+# 使い方: ./scripts/build.sh [--release] [--run]
+#   --release を付けると、普段使いのリリース版を bundle/release/Nocta.app に作る
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 run=false
+release=false
+app="$root/bundle/Nocta.app"
 for arg in "$@"; do
     case "$arg" in
         --run) run=true ;;
+        --release) release=true; app="$root/bundle/release/Nocta.app" ;;
         *) echo "知らない引数です: $arg" >&2; exit 1 ;;
     esac
 done
@@ -27,12 +31,15 @@ if [ ! -d node_modules ]; then
 fi
 npm run build
 
-# 2. 裏側(本体と補助)をビルドし、CEFの本体と一緒に bundle/Nocta.app へまとめる。
-#    cef-rs の build_bundle は、デバッグ版だけをまとめる
+# 2. 裏側(本体と補助)をビルドし、CEFの本体と一緒に Nocta.app へまとめる
 cd "$root"
-cargo run -p bundle
+if [ "$release" = true ]; then
+    cargo run -p bundle -- --release
+else
+    cargo run -p bundle
+fi
 
 # 3. 起動する
 if [ "$run" = true ]; then
-    open "$root/bundle/Nocta.app"
+    open "$app"
 fi

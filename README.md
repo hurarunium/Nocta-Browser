@@ -32,7 +32,7 @@
 ```
 
 - `bundle/Nocta.app` にまとめる。中には、補助のプロセス(`app/src/bin/nocta_helper.rs`)を、CEFの決まりどおり `nocta Helper*.app` として5つ入れる。
-- 今はデバッグ版だけをまとめる(cef-rs の `build_bundle` がデバッグ版だけに対応しているため)。
+- `--release` を付けると、普段使いのリリース版を `bundle/release/Nocta.app` に作る。環境変数 `NOCTA_SIGN_IDENTITY` に証明書の名前を入れると、その証明書で署名する(無ければ仮の署名)。
 - Macでは、CEFに触る前に NSApplication を CEF向けのクラスで作る必要がある(`app/src/shared/mac.rs`)。
 
 ## データ

@@ -1,5 +1,7 @@
 //! Nocta を、起動できる形(CEFの本体を並べたフォルダ、Macでは .app)にまとめる道具。
-//! 使い方: `cargo run -p bundle -- [--release]`(出力先は リポジトリ直下の bundle/)
+//! 使い方: `cargo run -p bundle -- [--release]`
+//! 出力先は リポジトリ直下の bundle/。Macのリリース版は bundle/release/ に分ける
+//! (普段使いの版を、デバッグ版のビルドで消さないため)
 
 use std::path::{Path, PathBuf};
 
@@ -108,18 +110,21 @@ mod win_icon {
 
 #[cfg(target_os = "macos")]
 fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
-    // cef-rs の build_bundle は、デバッグ版(target/debug)だけをまとめる
-    if release {
-        anyhow::bail!("Macの --release は、まだ用意していません(cef-rsの build_bundle がデバッグ版だけをまとめるため)");
-    }
     use cef::build_util::mac::*;
     let info = BundleInfo {
         name: APP_NAME.to_string(),
         identifier: format!("com.hurarunium.{PACKAGE}"),
         display_name: APP_NAME.to_string(),
         development_region: "English".to_string(),
-        version: semver::Version::new(0, 1, 0),
+        version: mac_release::app_version()?,
     };
+    let output = if release { output.join("release") } else { output.to_path_buf() };
+    std::fs::create_dir_all(&output)?;
+
+    // リリース版は、ビルドが通ってから前回の .app を消す(失敗しても、使っている版が残るようにする)
+    if release {
+        mac_release::cargo_build()?;
+    }
     // 前回の .app を消してから作る。cef-rs は前回の実行ファイルの上へ書き込むが、
     // Macは同じファイルの前の署名を覚えていて、書き換えた実行ファイルを起動直後に止める(SIGKILL、終了コード137)
     let previous = output.join(format!("{APP_NAME}.app"));
@@ -128,8 +133,101 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
     }
     // 中の実行ファイルは nocta のまま(補助のプロセス「nocta Helper」を、この名前から探すため)。
     // 外から見える .app の名前だけを Nocta.app にする
-    let built = build_bundle(output, PACKAGE, info)?;
-    rename_case(&built, &format!("{APP_NAME}.app"))
+    let built = if release {
+        // cef-rs の build_bundle は target/debug だけをまとめるので、ビルドは自分で行い、まとめる所だけを使う
+        bundle(
+            &output,
+            &mac_release::target_dir().join("release"),
+            PACKAGE,
+            mac_release::HELPER,
+            Some(mac_release::root().join("app/resources")),
+            info,
+        )?
+    } else {
+        build_bundle(&output, PACKAGE, info)?
+    };
+    let app = rename_case(&built, &format!("{APP_NAME}.app"))?;
+    if release {
+        mac_release::sign(&app)?;
+    }
+    Ok(app)
+}
+
+/// Macのリリース版のビルドと署名
+#[cfg(target_os = "macos")]
+mod mac_release {
+    use super::PACKAGE;
+    use anyhow::{Context, bail};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    /// 補助のプロセスの実行ファイルの名前(app/Cargo.toml の helper_name と同じ)
+    pub const HELPER: &str = "nocta_helper";
+
+    /// リポジトリの直下
+    pub fn root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    /// cargo のビルドの出力先
+    pub fn target_dir() -> PathBuf {
+        std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| root().join("target"))
+    }
+
+    /// Nocta の版(app/Cargo.toml の version)。Info.plist に書く
+    pub fn app_version() -> anyhow::Result<semver::Version> {
+        let manifest = std::fs::read_to_string(root().join("app/Cargo.toml"))?;
+        let version = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
+            .context("app/Cargo.toml に版がありません")?;
+        Ok(semver::Version::parse(version)?)
+    }
+
+    /// 本体と補助を、リリース版でビルドする
+    pub fn cargo_build() -> anyhow::Result<()> {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        run(Command::new(cargo).current_dir(root()).args([
+            "build", "--release", "-p", PACKAGE, "--bin", PACKAGE, "--bin", HELPER,
+        ]))
+    }
+
+    /// 中身から順に署名する(外側の署名は、中身の署名を封じ込めるため)。
+    /// 環境変数 NOCTA_SIGN_IDENTITY に証明書の名前があればそれで、無ければ仮の署名(-)にする
+    pub fn sign(app: &Path) -> anyhow::Result<()> {
+        let identity = std::env::var("NOCTA_SIGN_IDENTITY").unwrap_or_else(|_| "-".to_string());
+        let frameworks = app.join("Contents/Frameworks");
+        let framework = frameworks.join("Chromium Embedded Framework.framework");
+
+        // フレームワークの中のライブラリ → フレームワーク → 補助 → 本体
+        let mut targets = files_with_extension(&framework.join("Libraries"), "dylib")?;
+        targets.push(framework);
+        targets.extend(files_with_extension(&frameworks, "app")?);
+        targets.push(app.to_path_buf());
+        for target in &targets {
+            run(Command::new("codesign").args(["--force", "--sign", &identity]).arg(target))?;
+        }
+        run(Command::new("codesign").args(["--verify", "--deep", "--strict"]).arg(app))
+    }
+
+    fn files_with_extension(dir: &Path, extension: &str) -> anyhow::Result<Vec<PathBuf>> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == extension) {
+                found.push(path);
+            }
+        }
+        Ok(found)
+    }
+
+    fn run(command: &mut Command) -> anyhow::Result<()> {
+        let status = command.status().with_context(|| format!("{command:?} を起動できませんでした"))?;
+        if !status.success() {
+            bail!("{command:?} が失敗しました");
+        }
+        Ok(())
+    }
 }
 
 /// まとめたもの(ファイルか .app)を、同じフォルダの中で `name` に名前を変える。
