@@ -229,13 +229,23 @@ fn fill(frame: &mut Frame, origin: &str, username: &str) {
         "(function (o, u, p) {{\
            'use strict';\
            if (location.origin !== o) return;\
+           const active = document.activeElement;\
            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;\
            const put = (el, v) => {{ if (!el || el.value === v) return; setter.call(el, v);\
              el.dispatchEvent(new Event('input', {{ bubbles: true }}));\
              el.dispatchEvent(new Event('change', {{ bubbles: true }})); }};\
+           /* フォームの送り先が、別のサイトでないか。要素の名前(name=action など)で見かけの値を変えられないよう、\
+              属性を、もとの関数で直に読む */\
+           const attr = (el, name) => Element.prototype.getAttribute.call(el, name);\
+           const home = (target) => {{ if (!target) return true;\
+             try {{ const url = new URL(target, active.baseURI); return url.protocol === 'javascript:' || url.origin === o; }}\
+             catch {{ return false; }} }};\
+           const sendsHome = (el) => !el.form || (home(attr(el.form, 'action')) &&\
+             [...Document.prototype.querySelectorAll.call(document, '[formaction]')]\
+               .every((button) => button.form !== el.form || home(attr(button, 'formaction'))));\
            const shown = (el) => el.type !== 'hidden' && !el.disabled && el.getClientRects().length > 0;\
-           const active = document.activeElement;\
            if (!(active instanceof HTMLInputElement)) return;\
+           if (!sendsHome(active)) return;\
            const root = active.form || document;\
            const inputs = [...root.querySelectorAll('input')].filter(shown);\
            const pw = active.type === 'password' ? active : inputs.find((el) => el.type === 'password');\
