@@ -1,6 +1,6 @@
 //! Nocta を、起動できる形(CEFの本体を並べたフォルダ、Macでは .app)にまとめる道具。
 //! 使い方: `cargo run -p bundle -- [--release]`
-//! 出力先は リポジトリ直下の bundle/。Macのリリース版は bundle/release/ に分ける
+//! 出力先は リポジトリ直下の bundle/。リリース版は bundle/release/ に分ける
 //! (普段使いの版を、デバッグ版のビルドで消さないため)
 
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ const APP_NAME: &str = "Nocta";
 fn main() -> anyhow::Result<()> {
     let release = std::env::args().any(|arg| arg == "--release");
 
-    // リポジトリ直下の bundle/ に出す
+    // リポジトリ直下の bundle/ に出す。リリース版は、その中の release/ に出す
     let output = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../bundle")
         .canonicalize()
@@ -22,6 +22,8 @@ fn main() -> anyhow::Result<()> {
             std::fs::create_dir_all(&path)?;
             path.canonicalize()
         })?;
+    let output = if release { output.join("release") } else { output };
+    std::fs::create_dir_all(&output)?;
 
     let path = build(&output, release)?;
     println!("起動するもの: {}", path.display());
@@ -118,9 +120,6 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
         development_region: "English".to_string(),
         version: mac_release::app_version()?,
     };
-    let output = if release { output.join("release") } else { output.to_path_buf() };
-    std::fs::create_dir_all(&output)?;
-
     // リリース版は、ビルドが通ってから前回の .app を消す(失敗しても、使っている版が残るようにする)
     if release {
         mac_release::cargo_build()?;
@@ -136,7 +135,7 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
     let built = if release {
         // cef-rs の build_bundle は target/debug だけをまとめるので、ビルドは自分で行い、まとめる所だけを使う
         bundle(
-            &output,
+            output,
             &mac_release::target_dir().join("release"),
             PACKAGE,
             mac_release::HELPER,
@@ -144,7 +143,7 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
             info,
         )?
     } else {
-        build_bundle(&output, PACKAGE, info)?
+        build_bundle(output, PACKAGE, info)?
     };
     let app = rename_case(&built, &format!("{APP_NAME}.app"))?;
     if release {

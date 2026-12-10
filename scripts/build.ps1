@@ -1,12 +1,26 @@
 ﻿# Nocta を、画面のビルドから起動できる形(bundle/)まで、まとめて作る(Windows)
-# 使い方: .\scripts\build.ps1 [-Release] [-Run]
+# 使い方: .\scripts\build.ps1 [-Release] [-Destination <フォルダ>] [-Run]
+# 出力先は bundle\。-Release のときは bundle\release\(普段使いの版を、デバッグ版のビルドで上書きしないため)
+# -Release と一緒に -Destination を付けると、できたものをそのフォルダへ写す(普段はそこから起動する)
 param(
     [switch]$Release,
+    [string]$Destination,
     [switch]$Run
 )
 
 # 失敗は、各コマンドの終了コード($LASTEXITCODE)で判定する(PowerShell 5.1では、cargoの標準エラーの出力がエラー扱いになるため)
 $root = Split-Path -Parent $PSScriptRoot
+$output = if ($Release) { "$root\bundle\release" } else { "$root\bundle" }
+
+if ($Destination -and -not $Release) { throw "-Destination は -Release と一緒に使ってください" }
+
+# 動いている Nocta のファイルは上書きできず、新旧が混ざってしまうので、先に断る
+if ($Destination) { $Destination = [IO.Path]::GetFullPath($Destination).TrimEnd('\') }
+$running = Get-Process Nocta -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and (Split-Path -Parent $_.Path) -in @($output, $Destination) } | Select-Object -First 1
+if ($running) {
+    throw "Nocta($($running.Path))が動いています。終了してから、もう一度実行してください"
+}
 
 # CEFのビルドに、cmake と ninja が要る。Visual Studio Build Tools に同梱のものを、この実行の間だけ使う
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue) -or -not (Get-Command ninja -ErrorAction SilentlyContinue)) {
@@ -42,7 +56,17 @@ try {
     Pop-Location
 }
 
-# 3. 起動する
+# 3. 写す。起動に要らないもの(デバッグの情報・ビルド用のファイル・ログ)は除く
+if ($Destination) {
+    robocopy $output $Destination /E /XF *.pdb *.lib CMakeLists.txt debug.log /NFL /NDL /NJH /NJS /NP
+    # robocopy は、8以上のときだけ失敗
+    if ($LASTEXITCODE -ge 8) { throw "$Destination へ写せませんでした" }
+    $global:LASTEXITCODE = 0
+    $output = $Destination
+    Write-Host "写した先: $output\Nocta.exe"
+}
+
+# 4. 起動する
 if ($Run) {
-    Start-Process -FilePath "$root\bundle\Nocta.exe" -WorkingDirectory "$root\bundle"
+    Start-Process -FilePath "$output\Nocta.exe" -WorkingDirectory $output
 }

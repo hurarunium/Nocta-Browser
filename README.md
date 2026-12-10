@@ -22,6 +22,7 @@
 
 - 初回は、CEFの本体(数百MB)を取得するので時間がかかる。
 - Windowsではサンドボックスを有効にしており、`bundle/Nocta.exe`(CEFの bootstrap.exe)が `nocta.dll` を読み込んで起動する。`cargo run -p nocta` では起動できない。
+- `-Release` を付けると、普段使いのリリース版を `bundle/release/Nocta.exe` に作る。`-Destination <フォルダ>` も付けると、できたものをそのフォルダへ写す。
 
 ## ビルドと起動(Mac)
 
