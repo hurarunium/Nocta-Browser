@@ -118,15 +118,20 @@ const GESTURE_SCRIPT: &str = r#"
     return { pw, user };
   };
   // 送信をとらえる: フォームの送信・送るボタンを押した・パスワードの欄で Enter。
-  // 同じ中身は1回だけ送る(ボタンとフォームの送信が続けて来るため)
-  let lastSent = "";
+  // 同じ中身は1回だけ送る(ボタンとフォームの送信が続けて来るため)。
+  // 利用者の操作(押す・キー)から5秒以内のときだけ、1回の操作につき1回送る。
+  // ページのスクリプトが送信を繰り返して、尋ねる部品を出し続けるのを防ぐ
+  let lastSent = "", actedAt = -Infinity;
+  for (const type of ["pointerdown", "click", "keydown"])
+    addEventListener(type, (e) => { if (e.isTrusted) actedAt = now(); }, true);
   const capture = (el) => {
-    if (opaque) return;
+    if (opaque || now() - actedAt > 5000) return;
     const login = loginOf(el);
     if (!login || !login.pw.value) return;
     const text = JSON.stringify({ u: login.user ? login.user.value : "", p: login.pw.value });
     if (text === lastSent) return;
     lastSent = text;
+    actedAt = -Infinity;
     send("login", text);
   };
   addEventListener("submit", (e) => { if (e.target instanceof HTMLFormElement) capture(e.target); }, true);
