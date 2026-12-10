@@ -208,7 +208,7 @@ function renderPassword(state: AppState): string {
       <p class="permission-ask">${user ? `${esc(user)} の` : ""}パスワードを保存しますか?</p>
       <div class="permission-actions">
         <button type="button" class="pop-btn" data-command="password-never">このサイトでは保存しない</button>
-        <button type="button" class="pop-btn" data-command="password-skip">今回はしない</button>
+        <button type="button" class="pop-btn" data-command="password-skip" data-first-focus>今回はしない</button>
         <button type="button" class="pop-btn primary" data-command="password-save">保存する</button>
       </div>
     </div>`;
@@ -316,10 +316,23 @@ function render(state: AppState): void {
   renderedHtml = html;
   const body = rootEl.querySelector(".panel-body");
   if (body) body.scrollTop = scroll;
+  focusFirst();
   // 窓が隠れている間も、大きさは測れる(レイアウトは描かなくても計算される)
   const box = rootEl.firstElementChild!.getBoundingClientRect();
   send("popover/size", { w: Math.ceil(box.width), h: Math.ceil(box.height) }).catch((e) => console.error(e));
 }
+
+/**
+ * はじめに選んでおくボタン(data-first-focus)へ焦点を移す。
+ * 窓が焦点を得ると、Chromium が先頭のボタンを選ぶ。「保存しますか」の先頭は「このサイトでは保存しない」なので、
+ * ログインの直後に Enter を続けて押しても選ばれないよう、害のない「今回はしない」に移す
+ */
+function focusFirst(): void {
+  rootEl.querySelector<HTMLElement>("[data-first-focus]")?.focus();
+}
+
+// Chromium が先頭のボタンを選んだあとに移す
+window.addEventListener("focus", () => setTimeout(focusFirst, 0));
 
 onState(render);
 installFaviconFallback(rootEl);
