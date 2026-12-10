@@ -291,7 +291,20 @@ pub fn sync_pages() {
     });
 }
 
-/// タブのページ用のブラウザを閉じる(タブを閉じた・眠らせたとき)。
+/// 「閉じてよい」と答えたページ(tabs.rs の close)を、ページの場所から外す。外すと、CEF がブラウザを閉じ終える。
+/// close_browser を頼み直さないのは、もう一度尋ねさせないため
+pub fn remove_page(tab: u32) {
+    let view = UI.with_borrow_mut(|ui| {
+        let at = ui.page_views.iter().position(|(id, _)| *id == tab)?;
+        Some(ui.page_views.remove(at).1)
+    });
+    if let Some(view) = view {
+        View::from(&view).set_visible(0);
+        remove_from_pages(&view);
+    }
+}
+
+/// タブのページ用のブラウザを閉じる(眠らせた・ワークスペースを消したとき)。
 /// ビューは隠して持っておき、閉じ終わったら(page_closed)ページの場所から外す
 pub fn close_page(tab: u32) {
     // 終了を尋ねている途中なら、取り消したあとの操作なので、終了をやめる(閉じたことを「よい」の答えにしない)

@@ -6,11 +6,13 @@
 //! - ワークスペースを切り替えたら、開いていないワークスペースのタブのブラウザを閉じ、眠らせる(P-14)
 //! - 起動したときは、表示するタブだけを作り、ほかは眠った形で並べる
 
+use super::quit;
 use super::settings;
 use super::state::{self, CLOSED_TABS_MAX, ClosedTab, Model, Screen, Tab, TabView, WORKSPACE_COLORS, Workspace};
 use super::store::Session;
 use super::window;
-use cef::ImplBrowser;
+use cef::{ImplBrowser, ImplBrowserHost};
+use std::sync::Mutex;
 
 /// 新しいタブの、ページ用のブラウザに開くページ。このURLのタブには、ホームを出す(state.rs の Tab::new)
 pub const NEW_TAB_URL: &str = "about:blank";
@@ -204,8 +206,53 @@ pub fn open_new() {
     }
 }
 
-/// タブを閉じる。閉じたら、設定の移り先(直前に見ていたタブ・左・右)へ移る。最後の1つなら、新しいタブを残す
+/// 閉じてよいかを、ページに尋ねているタブ。取り消されても CEF は知らせないので残るが、
+/// 使うのは、ページが「よい」と答えたとき(client.rs の do_close)だけなので害はない
+static ASKING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// タブを閉じる。書きかけのあるページなら「離れますか」を尋ねるので、ページが「よい」と答えてから閉じる
+/// (on_page_accepted)。取り消されたら、タブはそのまま残る
 pub fn close(id: u32) {
+    let host = window::tab_browser(id).and_then(|browser| browser.host());
+    let Some(host) = host else {
+        // 眠っているタブは、尋ねるページが無い
+        close_now(id);
+        return;
+    };
+    // 終了を尋ねている途中なら、取り消したあとの操作なので、終了をやめる(この答えを、終了の答えにしない)
+    quit::cancel();
+    {
+        let mut asking = ASKING.lock().expect("閉じるタブをロックできませんでした");
+        if !asking.contains(&id) {
+            asking.push(id);
+        }
+    }
+    host.close_browser(0);
+}
+
+/// 閉じてよいかを尋ねているタブか
+pub fn is_asking(id: u32) -> bool {
+    ASKING.lock().expect("閉じるタブをロックできませんでした").contains(&id)
+}
+
+/// 尋ねたことを忘れる(終了を尋ね始めるとき。このあとの答えは、終了の答えにする)
+pub fn forget_asking() {
+    ASKING.lock().expect("閉じるタブをロックできませんでした").clear();
+}
+
+/// ページが「閉じてよい」と答えたとき(client.rs の do_close)。尋ねていたタブなら、閉じて true を返す
+pub fn on_page_accepted(id: u32) -> bool {
+    if !is_asking(id) {
+        return false;
+    }
+    // 通知の中で閉じず、あとで閉じる
+    super::ui_thread::post(move || close_now(id));
+    true
+}
+
+/// タブを閉じる(もう尋ねない)。閉じたら、設定の移り先(直前に見ていたタブ・左・右)へ移る。最後の1つなら、新しいタブを残す
+fn close_now(id: u32) {
+    ASKING.lock().expect("閉じるタブをロックできませんでした").retain(|tab| *tab != id);
     let closed = state::with_model(|m| {
         let w_id = m.workspace_of(id)?.id;
         let tab = m.tab(id)?.clone();
@@ -262,7 +309,7 @@ pub fn close(id: u32) {
     let Some(was_active) = closed else { return };
     super::permissions::on_tab_closed(id);
     super::passwords::on_tab_closed(id);
-    window::close_page(id);
+    window::remove_page(id);
     if was_active {
         apply_and_focus();
     } else {

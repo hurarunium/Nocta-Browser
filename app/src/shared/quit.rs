@@ -11,6 +11,7 @@
 //!    - 両OS: タブやワークスペースのページを閉じた(尋ねている間は操作できないので、取り消したあとと分かる)
 
 use super::state;
+use super::tabs;
 use super::ui_thread;
 use super::window;
 use cef::*;
@@ -45,6 +46,7 @@ pub fn begin() {
     with_asking(|asking| {
         *asking = Asking { serial: asking.serial + 1, active: true, ..Asking::default() };
     });
+    tabs::forget_asking();
     ui_thread::post(advance);
 }
 
