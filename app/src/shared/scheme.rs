@@ -26,6 +26,11 @@ use std::sync::{Arc, Mutex};
 pub const SCHEME: &str = "app";
 pub const UI_HOST: &str = "ui";
 
+/// 画面(app://ui/...)の URL か
+pub fn is_ui_url(url: &str) -> bool {
+    url.strip_prefix(SCHEME).and_then(|rest| rest.strip_prefix("://")).and_then(|rest| rest.strip_prefix(UI_HOST)).is_some_and(|rest| rest.starts_with('/'))
+}
+
 #[derive(RustEmbed)]
 #[folder = "../ui/dist"]
 struct UiAssets;
@@ -427,14 +432,22 @@ wrap_scheme_handler_factory! {
         fn create(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             _scheme_name: Option<&CefString>,
             request: Option<&mut Request>,
         ) -> Option<ResourceHandler> {
             let request = request?;
             let url = CefString::from(&request.url()).to_string();
             let post = CefString::from(&request.method()).to_string() == "POST";
-            let reply = route(&url, post.then(|| body_of(request)));
+            // 裏側への依頼は、自分の画面(app://ui/)を出しているフレームからだけ受ける。
+            // 画面用のブラウザに外のサイトが出てしまったときの、2つ目の守り(1つ目は client.rs の on_before_browse)
+            let from_ui = frame.is_some_and(|f| is_ui_url(&CefString::from(&f.url()).to_string()));
+            let ipc = url.strip_prefix("app://ui/").is_some_and(|path| path.starts_with("ipc/"));
+            let reply = if ipc && !from_ui {
+                Reply::error(403, "画面のほかからの依頼は受けません")
+            } else {
+                route(&url, post.then(|| body_of(request)))
+            };
             Some(UiResourceHandler::new(
                 Arc::new(reply.body),
                 reply.mime,

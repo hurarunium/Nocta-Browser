@@ -9,6 +9,7 @@ use super::keyboard::AppKeyboardHandler;
 use super::navigation;
 use super::passwords;
 use super::permissions;
+use super::scheme;
 use super::settings;
 use super::state::{self, Role, TabView};
 use super::tabs;
@@ -57,8 +58,9 @@ wrap_client! {
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
-            // 広告と追跡は、ページ用のブラウザの通信でだけ止める(画面の app:// は見ない)
-            (self.role == Role::Page).then(|| NoctaRequestHandler::new(self.tab_id))
+            // 広告と追跡は、ページ用のブラウザの通信でだけ止める(画面の app:// は見ない)。
+            // 画面用のブラウザでは、外のサイトへ移るのを断る
+            if self.role.is_ui() { Some(UiRequestHandler::new()) } else { Some(NoctaRequestHandler::new(self.tab_id)) }
         }
 
         fn focus_handler(&self) -> Option<FocusHandler> {
@@ -638,6 +640,27 @@ wrap_life_span_handler! {
                 // すべて閉じたら窓が閉じる
                 ui_thread::post(window::close);
             }
+        }
+    }
+}
+
+wrap_request_handler! {
+    // 画面用のブラウザの通信の受け口
+    struct UiRequestHandler;
+
+    impl RequestHandler {
+        // 画面用のブラウザは app:// の入口(裏側への依頼)を持つので、自分の画面のほかへは移らせない。
+        // リンクやファイルを帯などに落とすと、そこで開こうとするため(1を返すと断る)
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: ::std::os::raw::c_int,
+            _is_redirect: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int {
+            let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
+            !scheme::is_ui_url(&url) as _
         }
     }
 }
