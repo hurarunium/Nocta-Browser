@@ -4,7 +4,8 @@
 //!   EasyList・日本向けの規則(AdGuard Japanese)に当たれば広告、EasyPrivacy に当たれば追跡として止め、タブごとに数える
 //! - 設定で、止めること全体と、日本向けの規則を、それぞれ切れる(settings.rs の blocking・blocking_japan)
 //! - 規則は、起動したときと24時間ごとに取り、プロフィールのフォルダの filters/ に置く。
-//!   取れないときは前回のものを、それも無ければビルドに同梱した版(build.rs)を使う
+//!   取れないときは前回のものを使う。どちらも無い最初の起動では、取り終えるまで止めない
+//!   (規則のライセンスのため、実行ファイルには同梱しない)
 //! - 止めないサイト(例外)は、ページのホスト名で持ち、SQLite の site_exceptions に保存する
 //! - 判定は IO のスレッドで行う。規則を読み込み終えるまでは、何も止めない
 //!
@@ -30,25 +31,22 @@ const REFRESH: Duration = Duration::from_secs(24 * 60 * 60);
 /// 盾の部品に出す、止めた先のホスト名の数(タブごと)
 const HOSTS_KEPT: usize = 8;
 
-/// 規則1つ(置く名前・取る先・ビルドに同梱した版・読み解いた形の控えの名前)
+/// 規則1つ(置く名前・取る先・読み解いた形の控えの名前)
 struct List {
     file: &'static str,
     url: &'static str,
-    bundled: &'static str,
     cache: &'static str,
 }
 
 const ADS: List = List {
     file: "easylist.txt",
     url: "https://easylist.to/easylist/easylist.txt",
-    bundled: include_str!(concat!(env!("OUT_DIR"), "/easylist.txt")),
     cache: "engine-ads-2.dat",
 };
 
 const TRACKERS: List = List {
     file: "easyprivacy.txt",
     url: "https://easylist.to/easylist/easyprivacy.txt",
-    bundled: include_str!(concat!(env!("OUT_DIR"), "/easyprivacy.txt")),
     cache: "engine-trackers-2.dat",
 };
 
@@ -57,7 +55,6 @@ const TRACKERS: List = List {
 const JAPAN: List = List {
     file: "adguard-japanese.txt",
     url: "https://filters.adtidy.org/extension/ublock/filters/7.txt",
-    bundled: include_str!(concat!(env!("OUT_DIR"), "/adguard-japanese.txt")),
     cache: "engine-japan-2.dat",
 };
 
@@ -157,7 +154,7 @@ fn load_cache(dir: &Path) -> bool {
 }
 
 fn refresh_loop(dir: PathBuf, cached: bool) {
-    // 控えが無ければ、手元のもの(無ければ同梱の版)を読み解いて、すぐ止め始める
+    // 控えが無ければ、手元のものを読み解いて、すぐ止め始める
     if !cached {
         load_engines(&dir);
     }
@@ -171,8 +168,10 @@ fn refresh_loop(dir: PathBuf, cached: bool) {
             load_engines(&dir);
         }
         if fetched < LISTS.len() {
-            // 1つでも取れなかったら、1時間おいてやり直す(そのあいだは前回のものを使う)
-            std::thread::sleep(Duration::from_secs(60 * 60));
+            // 1つでも取れなかったら、1時間おいてやり直す(そのあいだは前回のものを使う)。
+            // 手元に無い規則があるとき(最初の起動など)は、止められないままになるので、5分にする
+            let minutes = if LISTS.iter().all(|list| dir.join(list.file).exists()) { 60 } else { 5 };
+            std::thread::sleep(Duration::from_secs(minutes * 60));
         }
     }
 }
@@ -224,16 +223,16 @@ fn fetch(url: &str) -> Result<String, String> {
     response.body_mut().with_config().limit(32 * 1024 * 1024).read_to_string().map_err(|e| e.to_string())
 }
 
-/// 手元のもの(無ければ同梱の版)から、規則を作り直して差し替える
+/// 手元のものから(無いものは空として)、規則を作り直して差し替える
 fn load_engines(dir: &Path) {
     let engine_of = |list: &List| {
-        let text = std::fs::read_to_string(dir.join(list.file)).unwrap_or_else(|_| list.bundled.to_string());
+        let text = std::fs::read_to_string(dir.join(list.file)).unwrap_or_default();
         let mut set = FilterSet::new(false);
         set.add_filter_list(text, ParseOptions::default());
         Engine::new_with_filter_set(set)
     };
     let engines = Engines { ads: engine_of(&ADS), trackers: engine_of(&TRACKERS), japan: engine_of(&JAPAN) };
-    // 次の起動のために、読み解いた形を控える(規則の文が手元にあるときだけ。同梱の版は毎回読み解く)
+    // 次の起動のために、読み解いた形を控える(規則の文が手元にそろっているときだけ)
     if LISTS.iter().all(|list| dir.join(list.file).exists()) {
         for (list, engine) in [(&ADS, &engines.ads), (&TRACKERS, &engines.trackers), (&JAPAN, &engines.japan)] {
             if let Err(e) = std::fs::write(dir.join(list.cache), engine.serialize()) {
