@@ -166,10 +166,12 @@ fn refresh_loop(dir: PathBuf, cached: bool) {
         if !wait.is_zero() {
             std::thread::sleep(wait);
         }
-        if fetch_lists(&dir) {
+        let fetched = fetch_lists(&dir);
+        if fetched > 0 {
             load_engines(&dir);
-        } else {
-            // 取れなかったら、1時間おいてやり直す(そのあいだは前回のものを使う)
+        }
+        if fetched < LISTS.len() {
+            // 1つでも取れなかったら、1時間おいてやり直す(そのあいだは前回のものを使う)
             std::thread::sleep(Duration::from_secs(60 * 60));
         }
     }
@@ -191,13 +193,13 @@ fn next_fetch_in(dir: &Path) -> Duration {
     REFRESH.saturating_sub(oldest)
 }
 
-/// 規則を取り、手元に置く。1つでも取れたら true
-fn fetch_lists(dir: &Path) -> bool {
+/// 規則を取り、手元に置く。取れた数を返す
+fn fetch_lists(dir: &Path) -> usize {
     if let Err(e) = std::fs::create_dir_all(dir) {
         eprintln!("規則の置き場所を作れませんでした: {e}");
-        return false;
+        return 0;
     }
-    let mut any = false;
+    let mut fetched = 0;
     for list in LISTS {
         match fetch(list.url) {
             // 途中で切れたものを置かないよう、いったん別の名前で書いてから差し替える
@@ -205,7 +207,7 @@ fn fetch_lists(dir: &Path) -> bool {
                 let tmp = dir.join(format!("{}.part", list.file));
                 let done = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, dir.join(list.file)));
                 match done {
-                    Ok(()) => any = true,
+                    Ok(()) => fetched += 1,
                     Err(e) => eprintln!("{} を置けませんでした: {e}", list.file),
                 }
             }
@@ -213,7 +215,7 @@ fn fetch_lists(dir: &Path) -> bool {
             Err(e) => eprintln!("{} を取れませんでした: {e}", list.file),
         }
     }
-    any
+    fetched
 }
 
 fn fetch(url: &str) -> Result<String, String> {
