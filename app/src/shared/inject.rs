@@ -41,7 +41,14 @@ const SEND_NAME: &str = "__noctaSend";
 /// `__MAC__` は、差し込む前に true・false に置き換える
 const GESTURE_SCRIPT: &str = r#"
 (function (send, mac) {
+  // strict にする。ページが Array.prototype.includes などを差し替え、呼び出し元(.caller)からここの関数を
+  // 取り出して呼ぶのを防ぐ
+  "use strict";
   if (typeof send !== "function") return;
+  // ページのスクリプトより先に、ページが差し替えられない形で取っておく
+  const now = Date.now;
+  // sandbox で権限を切り離された文書(起点が "null")か。URL は元のサイトのままなので、URL では見分けられない
+  const opaque = globalThis.origin === "null";
   const STEP = 24;
   // button: なぞっている押しボタン(2=右、0=⌃+左)。-1 ならなぞっていない
   let button = -1, lx = 0, ly = 0, dirs = "", suppress = false;
@@ -114,6 +121,7 @@ const GESTURE_SCRIPT: &str = r#"
   // 同じ中身は1回だけ送る(ボタンとフォームの送信が続けて来るため)
   let lastSent = "";
   const capture = (el) => {
+    if (opaque) return;
     const login = loginOf(el);
     if (!login || !login.pw.value) return;
     const text = JSON.stringify({ u: login.user ? login.user.value : "", p: login.pw.value });
@@ -130,17 +138,19 @@ const GESTURE_SCRIPT: &str = r#"
   addEventListener("keydown", (e) => {
     if (e.isTrusted && e.key === "Enter" && e.target instanceof HTMLInputElement && (e.target.type === "password" || userLike(e.target))) capture(e.target);
   }, true);
-  // 自動入力を頼む: 利用者がログインの欄を押した・Tab で移ったとき(ページのスクリプトからの focus では頼まない)
+  // 自動入力を頼む: 利用者がログインの欄を押した・Tab で移ったとき(ページのスクリプトからの focus では頼まない)。
+  // にせの出来事は isTrusted で、にせの時刻は先に取った now で見分ける
   let tabAt = 0;
-  addEventListener("keydown", (e) => { if (e.isTrusted && e.key === "Tab") tabAt = Date.now(); }, true);
+  addEventListener("keydown", (e) => { if (e.isTrusted && e.key === "Tab") tabAt = now(); }, true);
   const askFill = (el) => {
+    if (opaque) return;
     if (!(el instanceof HTMLInputElement) || !(el.type === "password" || userLike(el))) return;
     const login = loginOf(el);
     if (!login || login.pw.value || (el !== login.pw && el !== login.user)) return;
     send("fill", "");
   };
   addEventListener("pointerdown", (e) => { if (e.isTrusted) askFill(e.target); }, true);
-  addEventListener("focusin", (e) => { if (Date.now() - tabAt < 1000) askFill(e.target); }, true);
+  addEventListener("focusin", (e) => { if (e.isTrusted && now() - tabAt < 1000) askFill(e.target); }, true);
 
   // ---- 要素を隠す規則(広告の空いた枠を消す。blocker.rs) ----
   // ページにある class と id を集めて裏側へ送ると、裏側が当たる規則の CSS を差し込む。

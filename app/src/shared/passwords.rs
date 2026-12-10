@@ -226,7 +226,9 @@ fn fill(frame: &mut Frame, origin: &str, username: &str) {
     let Some(password) = read_password(origin, username) else { return };
     // 値は JSON の文字列にして渡す(引用符などで、スクリプトが壊れないように)
     let code = format!(
-        "(function (u, p) {{\
+        "(function (o, u, p) {{\
+           'use strict';\
+           if (location.origin !== o) return;\
            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;\
            const put = (el, v) => {{ if (!el || el.value === v) return; setter.call(el, v);\
              el.dispatchEvent(new Event('input', {{ bubbles: true }}));\
@@ -242,7 +244,9 @@ fn fill(frame: &mut Frame, origin: &str, username: &str) {
            const user = active.type !== 'password' && userLike(active) ? active : before.filter(userLike).pop();\
            if (u) put(user, u);\
            put(pw, p);\
-         }})({}, {});",
+         }})({}, {}, {});",
+        // 頼まれてから届くまでに別のサイトへ移っていたら、入れない
+        serde_json::Value::String(origin.to_string()),
         serde_json::Value::String(username.to_string()),
         serde_json::Value::String(password),
     );
