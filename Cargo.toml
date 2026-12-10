@@ -12,5 +12,5 @@ publish = false
 
 [workspace.dependencies]
 # CEFの本体は、cefクレートの版と組で決まる(設計書「Chromiumの更新」)
-cef = { version = "=158.0.0", default-features = false }
+cef = { version = "=158.1.0", default-features = false }
 anyhow = "1"
