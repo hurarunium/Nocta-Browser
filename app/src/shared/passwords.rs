@@ -70,6 +70,22 @@ pub fn origin_of(url: &str) -> Option<String> {
     Some(format!("{scheme}://{authority}"))
 }
 
+/// パスワードを保存・入力してよいページの起点。暗号化していないサイト(http)は、通信を盗み見られたり
+/// 書き換えられたりするので断る。この端末の中(localhost など)だけは、外へ出ないので通す
+fn login_origin(url: &str) -> Option<String> {
+    let origin = origin_of(url)?;
+    let Some(authority) = origin.strip_prefix("http://") else { return Some(origin) };
+    // ポートを除いたホスト名([::1]:8080 の形もある)
+    let host = match authority.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    let local = host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    local.then_some(origin)
+}
+
 /// 鍵の保管場所の項目
 fn entry(origin: &str, username: &str) -> keyring::Result<keyring::Entry> {
     let name = format!("Nocta: {origin} {username}");
@@ -129,7 +145,7 @@ fn busy() -> bool {
 
 /// ログインの送信をとらえたとき(差し込んだスクリプトから)。text は {"u":ユーザー名,"p":パスワード}
 pub fn on_login(tab: u32, frame_url: &str, text: &str) {
-    let Some(origin) = origin_of(frame_url) else { return };
+    let Some(origin) = login_origin(frame_url) else { return };
     let Ok(value) = serde_json::from_str::<Value>(text) else { return };
     let username = value.get("u").and_then(Value::as_str).unwrap_or_default().trim().to_string();
     let password = value.get("p").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -187,7 +203,7 @@ pub fn answer_save(choice: &str) {
 
 /// 入力欄に触れたとき(差し込んだスクリプトから)。保存済みなら入れる。2つ以上なら選ぶ部品を出す
 pub fn on_fill_request(tab: u32, frame: &mut Frame) {
-    let Some(origin) = origin_of(&CefString::from(&frame.url()).to_string()) else { return };
+    let Some(origin) = login_origin(&CefString::from(&frame.url()).to_string()) else { return };
     let usernames = usernames_of(&origin);
     match usernames.len() {
         0 => {}
@@ -340,5 +356,18 @@ mod tests {
         assert_eq!(origin_of("https://user@example.com/").as_deref(), Some("https://example.com"));
         assert_eq!(origin_of("about:blank"), None);
         assert_eq!(origin_of("file:///C:/a.html"), None);
+    }
+
+    #[test]
+    fn 暗号化していないサイトは断る() {
+        assert_eq!(login_origin("https://example.com/").as_deref(), Some("https://example.com"));
+        assert_eq!(login_origin("http://example.com/"), None);
+        assert_eq!(login_origin("http://192.168.0.1/"), None);
+        assert_eq!(login_origin("http://localhost.example.com/"), None);
+        assert_eq!(login_origin("http://127.0.0.1.example.com/"), None);
+        assert_eq!(login_origin("http://localhost:5173/").as_deref(), Some("http://localhost:5173"));
+        assert_eq!(login_origin("http://app.localhost/").as_deref(), Some("http://app.localhost"));
+        assert_eq!(login_origin("http://127.0.0.1:8099/").as_deref(), Some("http://127.0.0.1:8099"));
+        assert_eq!(login_origin("http://[::1]:8099/").as_deref(), Some("http://[::1]:8099"));
     }
 }
