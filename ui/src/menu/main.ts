@@ -316,10 +316,20 @@ function render(state: AppState): void {
   renderedHtml = html;
   const body = rootEl.querySelector(".panel-body");
   if (body) body.scrollTop = scroll;
+  disarm();
   focusFirst();
   // 窓が隠れている間も、大きさは測れる(レイアウトは描かなくても計算される)
   const box = rootEl.firstElementChild!.getBoundingClientRect();
   send("popover/size", { w: Math.ceil(box.width), h: Math.ceil(box.height) }).catch((e) => console.error(e));
+}
+
+/** 尋ねる部品(許可・パスワード)のボタンを、出てから押せるようにするまでの時間(ミリ秒) */
+const ARM_DELAY = 500;
+let armedAt = 0;
+
+/** 尋ねる部品のボタンを、しばらく押せなくする(連打させるページで、急に出た部品を誤って押さないように) */
+function disarm(): void {
+  armedAt = performance.now() + ARM_DELAY;
 }
 
 /**
@@ -332,7 +342,10 @@ function focusFirst(): void {
 }
 
 // Chromium が先頭のボタンを選んだあとに移す
-window.addEventListener("focus", () => setTimeout(focusFirst, 0));
+window.addEventListener("focus", () => {
+  disarm();
+  setTimeout(focusFirst, 0);
+});
 
 onState(render);
 installFaviconFallback(rootEl);
@@ -394,6 +407,11 @@ document.addEventListener("click", (e) => {
   const el = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-command]");
   if (!el || el.disabled) return;
   const command = el.dataset.command!;
+  // 尋ねる部品は、出た直後には押せない。押せないうちに押されたら、さらに待つ(連打が続くあいだは押せない)
+  if (/^(permission|password)-/.test(command) && performance.now() < armedAt) {
+    disarm();
+    return;
+  }
   // 一覧の中の操作(消す)は、一覧を閉じずに続けて押せるようにする
   switch (command) {
     case "bookmark-delete":
