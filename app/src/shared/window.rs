@@ -16,6 +16,7 @@
 //! 窓・ビューは、UIのスレッドだけで触る。
 
 use super::client::BrowserClient;
+use super::quit;
 use super::scheme::{self, UiSchemeHandlerFactory};
 use super::state::{self, Popover, PopoverKind, Role};
 use cef::*;
@@ -293,6 +294,8 @@ pub fn sync_pages() {
 /// タブのページ用のブラウザを閉じる(タブを閉じた・眠らせたとき)。
 /// ビューは隠して持っておき、閉じ終わったら(page_closed)ページの場所から外す
 pub fn close_page(tab: u32) {
+    // 終了を尋ねている途中なら、取り消したあとの操作なので、終了をやめる(閉じたことを「よい」の答えにしない)
+    quit::cancel();
     let view = UI.with_borrow_mut(|ui| {
         let at = ui.page_views.iter().position(|(id, _)| *id == tab)?;
         Some(ui.page_views.remove(at).1)
@@ -312,17 +315,18 @@ pub fn close_page(tab: u32) {
 }
 
 /// ページ用のブラウザを閉じる用意ができたとき(client.rs の do_close から)と、閉じ終わったとき(on_before_close から)。
-/// 隠して持っていたビューを外す。外すと、CEF がブラウザを閉じ終える
-pub fn page_closed(browser: &Browser) {
+/// 隠して持っていたビューを外す。外すと、CEF がブラウザを閉じ終える。
+/// 返すのは、タブを閉じている途中のページだったか
+pub fn page_closed(browser: &Browser) -> bool {
     let id = browser.identifier();
     let view = UI.with_borrow_mut(|ui| {
         let at = ui.closing_views.iter().position(|(b, _)| *b == id)?;
         Some(ui.closing_views.remove(at).1)
     });
-    if let Some(view) = view {
-        // 通知の中で外さず、あとで外す
-        crate::shared::ui_thread::post(move || remove_from_pages(&view));
-    }
+    let Some(view) = view else { return false };
+    // 通知の中で外さず、あとで外す
+    crate::shared::ui_thread::post(move || remove_from_pages(&view));
+    true
 }
 
 fn remove_from_pages(view: &BrowserView) {
@@ -522,9 +526,19 @@ wrap_window_delegate! {
         }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
+            // まず、書きかけのあるページに確かめる。すべてよければ、もう一度ここへ来る(quit.rs)
+            if !state::is_closing() {
+                quit::begin();
+                return 0;
+            }
+            // ページは確かめ終えたので、もう尋ねずに閉じる
+            for browser in state::page_browsers() {
+                if let Some(host) = browser.host() {
+                    host.close_browser(1);
+                }
+            }
             // メニューの窓を閉じ、すべてのブラウザに閉じるよう頼む。
             // ブラウザが1つ閉じるたびに、もう一度ここへ来る(client.rs の on_before_close)
-            state::set_closing();
             if let Some(menu) = UI.with_borrow(|ui| ui.menu_window.clone()) {
                 menu.close();
             }

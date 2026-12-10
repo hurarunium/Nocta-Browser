@@ -9,6 +9,7 @@ use super::keyboard::AppKeyboardHandler;
 use super::navigation;
 use super::passwords;
 use super::permissions;
+use super::quit;
 use super::scheme;
 use super::settings;
 use super::state::{self, Role, TabView};
@@ -61,6 +62,10 @@ wrap_client! {
             // 広告と追跡は、ページ用のブラウザの通信でだけ止める(画面の app:// は見ない)。
             // 画面用のブラウザでは、外のサイトへ移るのを断る
             if self.role.is_ui() { Some(UiRequestHandler::new()) } else { Some(NoctaRequestHandler::new(self.tab_id)) }
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            (self.role == Role::Page).then(|| NoctaJsdialogHandler::new(self.tab_id))
         }
 
         fn focus_handler(&self) -> Option<FocusHandler> {
@@ -619,8 +624,11 @@ wrap_life_span_handler! {
             if self.role != Role::Page || state::is_closing() {
                 return 0;
             }
-            if let Some(browser) = browser {
-                window::page_closed(browser);
+            if let Some(browser) = browser
+                && !window::page_closed(browser)
+            {
+                // タブを閉じているのでなければ、終了してよいかを尋ねた答え。まだ閉じない(quit.rs)
+                quit::on_page_accepted(browser);
             }
             1
         }
@@ -631,7 +639,11 @@ wrap_life_span_handler! {
             if self.role == Role::Page {
                 window::page_closed(browser);
             }
-            if state::remove_browser(browser) == 0 {
+            let remaining = state::remove_browser(browser);
+            if self.role == Role::Page {
+                quit::on_page_accepted(browser);
+            }
+            if remaining == 0 {
                 // すべて閉じたら、起動している間だけ覚えた許可を消して、アプリを終える
                 permissions::forget_allowed();
                 quit_message_loop();
@@ -639,6 +651,36 @@ wrap_life_span_handler! {
                 // 閉じる途中なら、窓をもう一度閉じる。残りのブラウザに閉じるよう頼み直し、
                 // すべて閉じたら窓が閉じる
                 ui_thread::post(window::close);
+            }
+        }
+    }
+}
+
+wrap_jsdialog_handler! {
+    // ページの尋ねる窓。窓そのものは CEF の標準のものを使い、終了の途中かどうかだけを見る(quit.rs)
+    struct NoctaJsdialogHandler {
+        tab_id: u32,
+    }
+
+    impl JsdialogHandler {
+        fn on_before_unload_dialog(
+            &self,
+            browser: Option<&mut Browser>,
+            _message_text: Option<&CefString>,
+            _is_reload: ::std::os::raw::c_int,
+            _callback: Option<&mut JsdialogCallback>,
+        ) -> ::std::os::raw::c_int {
+            // 終了の途中なら、どのページのことか分かるよう、そのタブを前に出す
+            if browser.is_some_and(|browser| quit::on_dialog_opened(browser)) {
+                let tab = self.tab_id;
+                ui_thread::post(move || tabs::activate(tab));
+            }
+            0
+        }
+
+        fn on_dialog_closed(&self, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                quit::on_dialog_closed(browser);
             }
         }
     }

@@ -558,6 +558,11 @@ pub fn all_browsers() -> Vec<Browser> {
     })
 }
 
+/// ページ用のブラウザすべて
+pub fn page_browsers() -> Vec<Browser> {
+    with_state(|state| state.pages.iter().map(|(_, b)| b.clone()).collect())
+}
+
 /// 役割ごとの、画面用のブラウザ
 pub fn ui_browser(role: Role) -> Option<Browser> {
     with_state(|state| state.ui.iter().find(|(r, _)| *r == role).map(|(_, b)| b.clone()))

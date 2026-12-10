@@ -54,6 +54,13 @@ define_class!(
         unsafe fn terminate(&self, _sender: Option<&AnyObject>) {
             window::close();
         }
+
+        /// ページの「離れますか」を取り消したとき、Chromium が NSApp に呼ぶ。無いと、その場で落ちる。
+        /// 終了の途中なら、終了を取りやめる(quit.rs)
+        #[unsafe(method(cancelTerminate:))]
+        unsafe fn cancel_terminate(&self, _sender: Option<&AnyObject>) {
+            super::quit::cancel();
+        }
     }
 
     unsafe impl CrAppControlProtocol for BrowserApplication {

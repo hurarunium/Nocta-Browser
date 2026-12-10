@@ -16,6 +16,7 @@ pub mod keyboard;
 pub mod navigation;
 pub mod passwords;
 pub mod permissions;
+pub mod quit;
 pub mod scheme;
 pub mod settings;
 pub mod state;
