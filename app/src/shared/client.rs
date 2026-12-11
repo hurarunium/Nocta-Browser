@@ -212,9 +212,6 @@ wrap_display_handler! {
             // 履歴を先に変える(タブを変えたときの知らせで、履歴の一覧も新しくなるように)
             history::on_title(self.tab_id, &title);
             state::update_tab(self.tab_id, |tab| tab.title = title.clone());
-            if state::active_tab().is_some_and(|tab| tab.id == self.tab_id) {
-                window::set_title(&title);
-            }
         }
 
         fn on_address_change(

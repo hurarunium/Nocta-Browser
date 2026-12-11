@@ -120,8 +120,6 @@ fn wake_active(m: &mut Model) {
 /// 変えた値に合わせて、ページ用のブラウザを作る・閉じる・並べ、画面に知らせる
 fn apply() {
     window::sync_pages();
-    let title = state::active_tab().filter(|_| !state::with_model(|m| m.screen.is_some())).map(|tab| tab.title);
-    window::set_title(title.as_deref().unwrap_or(""));
     state::broadcast();
 }
 

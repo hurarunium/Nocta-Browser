@@ -493,14 +493,6 @@ pub fn bring_to_front() {
     window.activate();
 }
 
-/// 窓のタイトル(タスクバー・Alt+Tab に出る)
-pub fn set_title(title: &str) {
-    let text = if title.is_empty() { "Nocta".to_string() } else { format!("{title} - Nocta") };
-    if let Some(window) = window() {
-        window.set_title(Some(&CefString::from(text.as_str())));
-    }
-}
-
 /// 上の帯の「つかめる場所」を、窓に渡す。上の帯は窓の左上にあるので、座標はそのまま使える
 pub fn set_draggable_regions(regions: Option<&[DraggableRegion]>) {
     if let Some(window) = window() {
@@ -529,7 +521,8 @@ wrap_window_delegate! {
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(window) = window else { return };
             build(window);
-            set_title("");
+            // タスクバー・Alt+Tab に出るタイトル。ページのタイトルは足さない
+            window.set_title(Some(&CefString::from("Nocta")));
             set_window_icons(window);
             window.show();
         }
