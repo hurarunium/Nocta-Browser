@@ -669,6 +669,7 @@ wrap_life_span_handler! {
                 && !window::page_closed(browser)
                 && !tabs::on_page_accepted(self.tab_id)
                 && !sleep::on_page_accepted(self.tab_id)
+                && !tabs::on_delete_accepted(self.tab_id)
             {
                 // タブを閉じているのでなければ、終了してよいかを尋ねた答え。まだ閉じない(quit.rs)
                 quit::on_page_accepted(browser);
@@ -714,10 +715,10 @@ wrap_jsdialog_handler! {
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
             // 終了の途中か、タブを閉じるときなら、どのページのことか分かるよう、そのタブを前に出す
-            let asking = tabs::is_asking(self.tab_id);
+            let asking = tabs::is_asking(self.tab_id) || tabs::is_asking_delete(self.tab_id);
             if browser.is_some_and(|browser| quit::on_dialog_opened(browser)) || asking {
                 let tab = self.tab_id;
-                ui_thread::post(move || tabs::activate(tab));
+                ui_thread::post(move || tabs::bring_to_front(tab));
             } else if let Some(callback) = callback
                 && sleep::on_dialog(self.tab_id)
             {

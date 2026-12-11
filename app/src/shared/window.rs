@@ -230,22 +230,13 @@ fn set_window_icons(window: &Window) {
 // ---- 画面からの依頼で動かす(UIのスレッド) ----------------------------------
 
 /// 状態に合わせて、ページ用のブラウザを作り・閉じ・見せる・隠す(tabs.rs が値を変えたあとに呼ぶ)。
-/// - いまのワークスペースの、眠っていないタブには、ブラウザを作る
+/// - 眠っていないタブには、ブラウザを作る(ほかのワークスペースのタブも、書きかけがあるうちは眠らない。sleep.rs)
 /// - それ以外のタブのブラウザは閉じる
 /// - 表示するタブ(分割中は2つ)だけを、左から順に見せる。画面(設定・ワークスペース)を出すときは、ページはすべて隠す
 pub fn sync_pages() {
     let (wanted, visible, show_screen) = state::with_model(|m| {
-        let wanted: Vec<(u32, String)> = m
-            .workspace()
-            .map(|w| {
-                w.tabs
-                    .iter()
-                    .filter_map(|id| m.tab(*id))
-                    .filter(|tab| !tab.asleep)
-                    .map(|tab| (tab.id, tab.url.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let wanted: Vec<(u32, String)> =
+            m.tabs.iter().filter(|tab| !tab.asleep).map(|tab| (tab.id, tab.url.clone())).collect();
         (wanted, m.visible_tabs(), m.shows_screen())
     });
     sleep::touch(&visible);
@@ -307,7 +298,7 @@ pub fn remove_page(tab: u32) {
     }
 }
 
-/// タブのページ用のブラウザを閉じる(眠らせた・ワークスペースを消したとき)。
+/// タブのページ用のブラウザを、尋ねずに閉じる(消したワークスペースの、まだ尋ねていないタブ)。
 /// ビューは隠して持っておき、閉じ終わったら(page_closed)ページの場所から外す
 pub fn close_page(tab: u32) {
     // 終了を尋ねている途中なら、取り消したあとの操作なので、終了をやめる(閉じたことを「よい」の答えにしない)

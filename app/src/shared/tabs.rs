@@ -3,7 +3,7 @@
 //! どれもUIのスレッドで呼ぶ。
 //!
 //! - タブの asleep が false のタブだけ、ページ用のブラウザを持つ。表示しないタブは、隠す(閉じない)
-//! - ワークスペースを切り替えたら、開いていないワークスペースのタブのブラウザを閉じ、眠らせる(P-14)
+//! - ワークスペースを切り替えたら、開いていないワークスペースのタブを眠らせる(P-14。書きかけのあるタブは残す。sleep.rs)
 //! - 起動したときは、表示するタブだけを作り、ほかは眠った形で並べる
 
 use super::quit;
@@ -417,32 +417,50 @@ pub fn unsplit() {
 
 // ---- ワークスペース(P-14) ---------------------------------------------------
 
-/// ワークスペースを切り替える。開いていないワークスペースのタブは、ブラウザを閉じて眠らせる
+/// ワークスペースを切り替える。開いていないワークスペースのタブは、このあと眠らせる(sleep.rs)。
+/// 書きかけのあるタブは眠らせずに残すので、戻れば続きから使える
 pub fn switch_workspace(id: u32) {
-    let sleeping = state::with_model(|m| {
+    let switched = state::with_model(|m| {
         if !m.workspaces.iter().any(|w| w.id == id) {
             return None;
         }
         m.screen = None;
         if m.active_workspace == id {
-            return Some(Vec::new());
+            return Some(false);
         }
         m.active_workspace = id;
-        let keep: Vec<u32> = m.workspace().map(|w| w.tabs.clone()).unwrap_or_default();
-        let mut sleeping = Vec::new();
-        for tab in m.tabs.iter_mut().filter(|t| !keep.contains(&t.id) && !t.asleep) {
-            tab.asleep = true;
-            tab.loading = false;
-            sleeping.push(tab.id);
-        }
         wake_active(m);
-        Some(sleeping)
+        Some(true)
     });
-    let Some(sleeping) = sleeping else { return };
-    for tab in sleeping {
-        window::close_page(tab);
+    let Some(switched) = switched else { return };
+    if switched {
+        // 「離れますか」を取り消したあとなので、前に尋ねたことは忘れる
+        forget_asking();
+        forget_deleting();
     }
     apply_and_focus();
+    if switched {
+        sleep::leave_workspace();
+    }
+}
+
+/// タブを前に出す。ほかのワークスペースのタブなら、そこへ切り替える(「離れますか」を尋ねるとき)
+pub fn bring_to_front(id: u32) {
+    let ws = state::with_model(|m| {
+        let ws = m.workspace_of(id)?.id;
+        // 切り替えると、そのワークスペースの「いまのタブ」を起こすので、先に選んでおく
+        if ws != m.active_workspace {
+            let w = m.workspaces.iter_mut().find(|w| w.id == ws)?;
+            w.split = w.split.filter(|(a, b)| *a == id || *b == id);
+            w.active_tab = id;
+            m.active_workspace = ws;
+            wake_active(m);
+        }
+        Some(ws)
+    });
+    if ws.is_some() {
+        activate(id);
+    }
 }
 
 /// 次のワークスペースへ切り替える(最後なら最初へ。ジェスチャーから)
@@ -491,9 +509,91 @@ pub fn recolor_workspace(id: u32, color: &str) {
     apply();
 }
 
+/// 消してよいかを、ページに尋ねているワークスペース
+struct Deleting {
+    workspace: u32,
+    /// いま尋ねているタブ
+    current: u32,
+    /// 閉じてよいと分かったタブ
+    accepted: Vec<u32>,
+}
+
+static DELETING: Mutex<Option<Deleting>> = Mutex::new(None);
+
+fn with_deleting<T>(f: impl FnOnce(&mut Option<Deleting>) -> T) -> T {
+    f(&mut DELETING.lock().expect("消すワークスペースをロックできませんでした"))
+}
+
 /// ワークスペースを消す。そのタブも閉じる。残りが無くなるときは消さない。
-/// いまのワークスペースなら、先に隣のワークスペースへ切り替える
+/// 書きかけのあるページには、先に1つずつ「離れますか」を尋ねる。取り消されたら、何も閉じずに残す
 pub fn delete_workspace(id: u32) {
+    // 終了を尋ねている途中なら、取り消したあとの操作なので、終了をやめる(この答えを、終了の答えにしない)
+    quit::cancel();
+    forget_asking();
+    with_deleting(|d| *d = Some(Deleting { workspace: id, current: 0, accepted: Vec::new() }));
+    advance_delete();
+}
+
+/// 次のページに尋ねる。残っていなければ、ワークスペースを消す
+fn advance_delete() {
+    let Some((workspace, accepted)) = with_deleting(|d| d.as_ref().map(|d| (d.workspace, d.accepted.clone()))) else {
+        return;
+    };
+    let tabs: Vec<u32> = state::with_model(|m| {
+        if m.workspaces.len() <= 1 {
+            return None;
+        }
+        let w = m.workspaces.iter().find(|w| w.id == workspace)?;
+        Some(w.tabs.iter().copied().filter(|t| !accepted.contains(t)).collect())
+    })
+    .unwrap_or_default();
+    let next = tabs.into_iter().find_map(|t| Some((t, window::tab_browser(t)?.host()?)));
+    match next {
+        Some((tab, host)) => {
+            sleep::forget(tab);
+            with_deleting(|d| {
+                if let Some(d) = d {
+                    d.current = tab;
+                }
+            });
+            host.close_browser(0);
+        }
+        None => {
+            forget_deleting();
+            delete_now(workspace, &accepted);
+        }
+    }
+}
+
+/// ワークスペースを消してよいかを尋ねているタブか
+pub fn is_asking_delete(tab: u32) -> bool {
+    with_deleting(|d| d.as_ref().is_some_and(|d| d.current == tab))
+}
+
+/// 尋ねたことを忘れる(取り消したあとの操作のとき)
+pub fn forget_deleting() {
+    with_deleting(|d| *d = None);
+}
+
+/// ページが「閉じてよい」と答えたとき(client.rs の do_close)。ワークスペースを消すために尋ねていたなら true を返す
+pub fn on_delete_accepted(tab: u32) -> bool {
+    let ours = with_deleting(|d| match d {
+        Some(d) if d.current == tab => {
+            d.accepted.push(tab);
+            d.current = 0;
+            true
+        }
+        _ => false,
+    });
+    if ours {
+        // 通知の中で次を閉じず、あとで進める
+        super::ui_thread::post(advance_delete);
+    }
+    ours
+}
+
+/// ワークスペースを消す(もう尋ねない)。いまのワークスペースなら、先に隣のワークスペースへ切り替える
+fn delete_now(id: u32, accepted: &[u32]) {
     let neighbor = state::with_model(|m| {
         if m.workspaces.len() <= 1 {
             return None;
@@ -514,7 +614,13 @@ pub fn delete_workspace(id: u32) {
         removed.tabs
     });
     for tab in closing {
-        window::close_page(tab);
+        super::permissions::on_tab_closed(tab);
+        super::passwords::on_tab_closed(tab);
+        if accepted.contains(&tab) {
+            window::remove_page(tab);
+        } else {
+            window::close_page(tab);
+        }
     }
     // 画面は開いたまま(ワークスペースの画面から消したので)
     state::with_model(|m| m.screen = Some(Screen::Workspaces));

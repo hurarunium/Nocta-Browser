@@ -7,6 +7,9 @@
 //! - カメラ・マイクを使っているページ、開発者ツールを開いているページ、読み込み中のページ
 //! - ダウンロードの途中(どのタブのものかは見ず、どれも眠らせない)
 //!
+//! ワークスペースを切り替えたときは、開いていないワークスペースのタブをすぐに眠らせる(P-14)。このときは、
+//! 書きかけのあるタブだけを残す(音・カメラなどは、これまでどおり止める)。残したタブは、あとの見回りで試し直す。
+//!
 //! どれもUIのスレッドで呼ぶ。
 
 use super::downloads;
@@ -17,13 +20,20 @@ use super::state;
 use super::tabs;
 use super::ui_thread;
 use super::window;
-use cef::{ImplBrowser, ImplBrowserHost};
+use cef::{BrowserHost, ImplBrowser, ImplBrowserHost};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// ワークスペースを切り替えてから、開いていないタブを眠らせるまでの間(ミリ秒)。
+/// 隠れたページが、書きかけの有無を知らせてくるのを待つ(inject.rs)
+const LEAVE_MS: i64 = 500;
+
 /// 見回る間隔
 const TICK_MS: i64 = 60_000;
+
+/// 開いていないワークスペースに残ったタブを、眠らせない設定のときに試し直すまでの時間
+const LEFT_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// 1つのフレームについて、差し込んだスクリプトが知らせたこと
 #[derive(Default)]
@@ -123,20 +133,26 @@ pub fn start() {
 }
 
 fn check() {
-    let (visible, awake) = state::with_model(|m| {
+    let (visible, awake, here) = state::with_model(|m| {
         let awake: Vec<(u32, bool)> = m.tabs.iter().filter(|t| !t.asleep).map(|t| (t.id, t.loading)).collect();
-        (m.visible_tabs(), awake)
+        (m.visible_tabs(), awake, m.workspace().map(|w| w.tabs.clone()).unwrap_or_default())
     });
     with(|s| s.pages.retain(|id, _| awake.iter().any(|(a, _)| a == id)));
     touch(&visible);
     for (id, _) in &awake {
         with_page(*id, |_| {});
     }
-    let Some(limit) = limit() else { return };
+    let limit = limit();
     if downloads::in_progress() {
         return;
     }
     for (id, loading) in awake {
+        // 開いていないワークスペースに残ったタブは、眠らせない設定でも試す
+        let limit = match limit {
+            Some(limit) => limit,
+            None if !here.contains(&id) => LEFT_LIMIT,
+            None => continue,
+        };
         let due = with(|s| s.pages.get(&id).is_some_and(|p| p.seen.elapsed() >= limit && !p.busy()));
         if !due || loading || visible.contains(&id) || tabs::is_asking(id) {
             continue;
@@ -145,13 +161,42 @@ fn check() {
         if host.has_dev_tools() != 0 {
             continue;
         }
-        with(|s| {
-            if !s.trying.contains(&id) {
-                s.trying.push(id);
-            }
-        });
-        host.close_browser(0);
+        try_sleep(id, &host);
     }
+}
+
+/// 眠らせてよいかを、ページに黙って確かめる。よければ on_page_accepted が来る
+fn try_sleep(id: u32, host: &BrowserHost) {
+    with(|s| {
+        if !s.trying.contains(&id) {
+            s.trying.push(id);
+        }
+    });
+    host.close_browser(0);
+}
+
+/// ワークスペースを切り替えた。開いていないワークスペースのタブを、書きかけのあるものを除いて眠らせる
+pub fn leave_workspace() {
+    ui_thread::post_delayed(LEAVE_MS, || {
+        if state::is_closing() {
+            return;
+        }
+        let left: Vec<u32> = state::with_model(|m| {
+            let here = m.workspace().map(|w| w.tabs.clone()).unwrap_or_default();
+            m.tabs.iter().filter(|t| !t.asleep && !here.contains(&t.id)).map(|t| t.id).collect()
+        });
+        for id in left {
+            let typed = with(|s| s.pages.get(&id).is_some_and(|p| p.frames.values().any(|f| f.typed)));
+            if typed {
+                continue;
+            }
+            match window::tab_browser(id).and_then(|b| b.host()) {
+                Some(host) => try_sleep(id, &host),
+                // まだブラウザができていない
+                None => sleep_now(id),
+            }
+        }
+    });
 }
 
 /// 見えているタブ。眠らせようとしていたなら、やめる
@@ -164,7 +209,7 @@ pub fn touch(visible: &[u32]) {
     });
 }
 
-/// 眠らせるのをやめる(利用者がタブを閉じた・ワークスペースを切り替えたとき)
+/// 眠らせるのをやめる(利用者がタブを閉じたときなど)
 pub fn forget(tab: u32) {
     with(|s| s.trying.retain(|id| *id != tab));
 }
