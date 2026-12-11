@@ -4,7 +4,7 @@
 use super::blocker;
 use super::downloads;
 use super::history;
-use super::inject::{COSMETIC_MESSAGE, FILL_MESSAGE, GESTURE_MESSAGE, LOGIN_MESSAGE};
+use super::inject::{BUSY_MESSAGE, COSMETIC_MESSAGE, FILL_MESSAGE, GESTURE_MESSAGE, LOGIN_MESSAGE};
 use super::keyboard::AppKeyboardHandler;
 use super::navigation;
 use super::passwords;
@@ -12,6 +12,7 @@ use super::permissions;
 use super::quit;
 use super::scheme;
 use super::settings;
+use super::sleep;
 use super::state::{self, Role, TabView};
 use super::tabs;
 use super::tools;
@@ -38,6 +39,10 @@ wrap_client! {
 
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(NoctaLoadHandler::new(self.tab_id))
+        }
+
+        fn audio_handler(&self) -> Option<AudioHandler> {
+            (self.role == Role::Page).then(|| NoctaAudioHandler::new(self.tab_id))
         }
 
         fn drag_handler(&self) -> Option<DragHandler> {
@@ -110,6 +115,13 @@ wrap_client! {
             if name == FILL_MESSAGE {
                 if let Some(frame) = frame {
                     passwords::on_fill_request(self.tab_id, frame);
+                }
+                return 1;
+            }
+            // 書きかけ・音の知らせ(眠らせないため)
+            if name == BUSY_MESSAGE {
+                if let Some(frame) = frame {
+                    sleep::on_message(self.tab_id, CefString::from(&frame.identifier()).to_string(), &text);
                 }
                 return 1;
             }
@@ -197,6 +209,25 @@ fn run_gesture(dirs: &str) {
     state::notify(json!({ "kind": "gesture", "text": format!("{} {label}", arrows_of(dirs)) }));
 }
 
+wrap_audio_handler! {
+    // 音が出始めたことだけを知る(0を返すと、CEF は音を取り込まず、いつもどおり鳴らす)
+    struct NoctaAudioHandler {
+        tab_id: u32,
+    }
+
+    impl AudioHandler {
+        fn audio_parameters(
+            &self,
+            _browser: Option<&mut Browser>,
+            _params: Option<&mut AudioParameters>,
+        ) -> ::std::os::raw::c_int {
+            let tab = self.tab_id;
+            ui_thread::run(move || sleep::on_sound(tab));
+            0
+        }
+    }
+}
+
 wrap_display_handler! {
     struct NoctaDisplayHandler {
         role: Role,
@@ -212,6 +243,18 @@ wrap_display_handler! {
             // 履歴を先に変える(タブを変えたときの知らせで、履歴の一覧も新しくなるように)
             history::on_title(self.tab_id, &title);
             state::update_tab(self.tab_id, |tab| tab.title = title.clone());
+        }
+
+        // カメラ・マイクを使い始めた・やめた
+        fn on_media_access_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            has_video_access: ::std::os::raw::c_int,
+            has_audio_access: ::std::os::raw::c_int,
+        ) {
+            if self.role == Role::Page {
+                sleep::on_capture(self.tab_id, has_video_access != 0 || has_audio_access != 0);
+            }
         }
 
         fn on_address_change(
@@ -272,6 +315,7 @@ wrap_load_handler! {
         ) {
             if self.tab_id != 0 && frame.is_some_and(|frame| frame.is_main() != 0) {
                 history::on_load_start(self.tab_id);
+                sleep::on_load_start(self.tab_id);
             }
         }
 
@@ -624,6 +668,7 @@ wrap_life_span_handler! {
             if let Some(browser) = browser
                 && !window::page_closed(browser)
                 && !tabs::on_page_accepted(self.tab_id)
+                && !sleep::on_page_accepted(self.tab_id)
             {
                 // タブを閉じているのでなければ、終了してよいかを尋ねた答え。まだ閉じない(quit.rs)
                 quit::on_page_accepted(browser);
@@ -666,13 +711,19 @@ wrap_jsdialog_handler! {
             browser: Option<&mut Browser>,
             _message_text: Option<&CefString>,
             _is_reload: ::std::os::raw::c_int,
-            _callback: Option<&mut JsdialogCallback>,
+            callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
             // 終了の途中か、タブを閉じるときなら、どのページのことか分かるよう、そのタブを前に出す
             let asking = tabs::is_asking(self.tab_id);
             if browser.is_some_and(|browser| quit::on_dialog_opened(browser)) || asking {
                 let tab = self.tab_id;
                 ui_thread::post(move || tabs::activate(tab));
+            } else if let Some(callback) = callback
+                && sleep::on_dialog(self.tab_id)
+            {
+                // 眠らせようとしただけなので、窓を出さずに「離れない」と答える
+                callback.cont(0, None);
+                return 1;
             }
             0
         }

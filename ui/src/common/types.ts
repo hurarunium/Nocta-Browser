@@ -111,6 +111,8 @@ export type GestureAction = "closeTab" | "back" | "forward" | "newTab" | "reload
 export interface Settings {
   after_close: "recent" | "left" | "right";
   new_tab: "home" | "blank";
+  /** 見ていない裏のタブを眠らせるまでの分 */
+  sleep_tabs: "30" | "60" | "never";
   startup: "restore" | "home";
   permissions: "ask" | "deny";
   home_background: "scene" | "picture";

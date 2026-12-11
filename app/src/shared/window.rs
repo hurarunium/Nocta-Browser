@@ -18,6 +18,7 @@
 use super::client::BrowserClient;
 use super::quit;
 use super::scheme::{self, UiSchemeHandlerFactory};
+use super::sleep;
 use super::state::{self, Popover, PopoverKind, Role};
 use cef::*;
 use std::cell::RefCell;
@@ -102,6 +103,7 @@ pub fn create() {
 
     let mut delegate = NoctaWindowDelegate::new();
     window_create_top_level(Some(&mut delegate));
+    sleep::start();
 }
 
 /// ブラウザのビューを作る。画面用のブラウザは、app:// を登録した文脈を使う
@@ -246,6 +248,7 @@ pub fn sync_pages() {
             .unwrap_or_default();
         (wanted, m.visible_tabs(), m.shows_screen())
     });
+    sleep::touch(&visible);
 
     // 要らなくなったブラウザを閉じる
     let stale: Vec<u32> = UI.with_borrow(|ui| {
@@ -309,6 +312,7 @@ pub fn remove_page(tab: u32) {
 pub fn close_page(tab: u32) {
     // 終了を尋ねている途中なら、取り消したあとの操作なので、終了をやめる(閉じたことを「よい」の答えにしない)
     quit::cancel();
+    sleep::forget(tab);
     let view = UI.with_borrow_mut(|ui| {
         let at = ui.page_views.iter().position(|(id, _)| *id == tab)?;
         Some(ui.page_views.remove(at).1)

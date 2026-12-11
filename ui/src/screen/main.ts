@@ -123,6 +123,12 @@ function renderSettings(s: AppState): string {
         ["restore", "前回のタブを開く"],
         ["home", "ホームを開く(前回のタブも残します)"],
       ])}</div>
+      <div class="setting"><p>見ていない裏のタブを眠らせる</p>${radio("sleep_tabs", set.sleep_tabs, [
+        ["30", "30分後"],
+        ["60", "1時間後"],
+        ["never", "眠らせない"],
+      ])}</div>
+      <p class="note">眠らせたタブは、選んだときに読み込み直します(戻る・進むの履歴は消えます)。</p>
     </section>
     <section>
       <h2>ジェスチャー</h2>

@@ -19,6 +19,7 @@ pub mod permissions;
 pub mod quit;
 pub mod scheme;
 pub mod settings;
+pub mod sleep;
 pub mod state;
 pub mod store;
 pub mod tabs;

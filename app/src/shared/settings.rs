@@ -15,6 +15,8 @@ const CHOICES: &[(&str, &[&str])] = &[
     ("after_close", &["recent", "left", "right"]),
     // 新しいタブで開くもの
     ("new_tab", &["home", "blank"]),
+    // 見ていない裏のタブを眠らせるまでの時間(分)・眠らせない(sleep.rs)
+    ("sleep_tabs", &["30", "60", "never"]),
     // 起動したとき: 前回のタブを開く・ホームを開く(前回のタブは残す)
     ("startup", &["restore", "home"]),
     // ページからの許可(カメラ・マイク・通知・位置情報など): 毎回たずねる・すべて断る

@@ -57,6 +57,11 @@ fn with<T>(f: impl FnOnce(&mut Vec<Download>) -> T) -> T {
     f(&mut DOWNLOADS.lock().expect("ダウンロードの一覧をロックできませんでした"))
 }
 
+/// 途中のダウンロードがあるか
+pub fn in_progress() -> bool {
+    with(|list| list.iter().any(|d| d.status == Status::Progress))
+}
+
 /// OSの「ダウンロード」フォルダ
 fn downloads_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]

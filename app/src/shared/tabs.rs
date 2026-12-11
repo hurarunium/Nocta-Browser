@@ -8,6 +8,7 @@
 
 use super::quit;
 use super::settings;
+use super::sleep;
 use super::state::{self, CLOSED_TABS_MAX, ClosedTab, Model, Screen, Tab, TabView, WORKSPACE_COLORS, Workspace};
 use super::store::Session;
 use super::window;
@@ -219,6 +220,7 @@ pub fn close(id: u32) {
     };
     // 終了を尋ねている途中なら、取り消したあとの操作なので、終了をやめる(この答えを、終了の答えにしない)
     quit::cancel();
+    sleep::forget(id);
     {
         let mut asking = ASKING.lock().expect("閉じるタブをロックできませんでした");
         if !asking.contains(&id) {

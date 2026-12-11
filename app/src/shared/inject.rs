@@ -21,6 +21,9 @@ pub const LOGIN_MESSAGE: &str = "nocta.login";
 /// 裏側へ送るメッセージの名前(利用者がログインの欄に触れた。保存済みなら入れてもらう。passwords.rs)
 pub const FILL_MESSAGE: &str = "nocta.fill";
 
+/// 裏側へ送るメッセージの名前(書きかけの入力欄がある・音を出している。裏のタブを眠らせないため。sleep.rs)
+pub const BUSY_MESSAGE: &str = "nocta.busy";
+
 /// ログインの送信で送る文字の長さの上限
 const LOGIN_MAX_LEN: usize = 4096;
 
@@ -157,6 +160,44 @@ const GESTURE_SCRIPT: &str = r#"
   addEventListener("pointerdown", (e) => { if (e.isTrusted) askFill(e.target); }, true);
   addEventListener("focusin", (e) => { if (e.isTrusted && now() - tabAt < 1000) askFill(e.target); }, true);
 
+  // ---- 裏のタブを眠らせないための知らせ(sleep.rs) ----
+  // 書きかけ: 利用者が打った欄を覚え、ページが隠れたときに、まだ中身が残っているかを見る。検索の欄は数えない
+  const typed = new Set();
+  addEventListener("input", (e) => {
+    const el = e.composedPath()[0];
+    if (e.isTrusted && el instanceof Element) typed.add(el);
+  }, true);
+  const unsaved = (el) => {
+    if (!el.isConnected || el.closest("[role=search], [type=search]")) return false;
+    if (el instanceof HTMLSelectElement) return true;
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      if (el.form && el.form.hasAttribute("action") && el.form.method === "get") return false;
+      if (el.type === "checkbox" || el.type === "radio") return el.checked !== el.defaultChecked;
+      return el.value !== "" && el.value !== el.defaultValue;
+    }
+    return el.textContent.trim() !== "";
+  };
+  // 音: 再生している動画・音声のうち、消音でないもの
+  const media = new Set();
+  let sounding = false;
+  const checkMedia = () => {
+    for (const el of media) if (el.paused || el.ended) media.delete(el);
+    const on = [...media].some((el) => !el.muted && el.volume > 0);
+    if (on !== sounding) { sounding = on; send("busy", on ? "media1" : "media0"); }
+  };
+  for (const type of ["playing", "pause", "ended", "emptied", "volumechange"])
+    addEventListener(type, (e) => {
+      if (!(e.target instanceof HTMLMediaElement)) return;
+      if (type === "playing") media.add(e.target);
+      checkMedia();
+    }, true);
+  document.addEventListener("visibilitychange", () => {
+    checkMedia();
+    if (document.visibilityState !== "hidden" || !typed.size) return;
+    for (const el of typed) if (!el.isConnected) typed.delete(el);
+    send("busy", [...typed].some(unsaved) ? "typed1" : "typed0");
+  }, true);
+
   // ---- 要素を隠す規則(広告の空いた枠を消す。blocker.rs) ----
   // ページにある class と id を集めて裏側へ送ると、裏側が当たる規則の CSS を差し込む。
   // はじめの1回は、サイトごとの規則も頼む(first)。あとから増えた要素は、0.1秒ぶんずつまとめて送る
@@ -262,6 +303,8 @@ wrap_v8_handler! {
                 "login" if text.len() <= LOGIN_MAX_LEN => LOGIN_MESSAGE,
                 // ログインの欄に触れた(中身は無い)
                 "fill" if text.is_empty() => FILL_MESSAGE,
+                // 書きかけ・音(決まった4つだけ)
+                "busy" if matches!(text.as_str(), "typed0" | "typed1" | "media0" | "media1") => BUSY_MESSAGE,
                 _ => return 1,
             };
             let Some(frame) = v8_context_get_current_context().and_then(|context| context.frame()) else {
