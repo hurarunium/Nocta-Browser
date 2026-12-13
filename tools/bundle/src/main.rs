@@ -47,15 +47,17 @@ mod publish {
     /// 配るときに添える、Rust の依存のライセンスの一覧のファイル名
     pub const THIRD_PARTY: &str = "THIRD-PARTY-LICENSES.html";
 
-    /// 実行ファイルに、ビルドした人の場所(Cargo のレジストリのパス。ユーザー名を含む)を残さない。
-    /// Rust はエラー表示のために依存のソースのパスを埋め込むので、`/cargo` に置き換えさせる。
+    /// 実行ファイルに、ビルドした人の場所(ユーザー名を含むパス)を残さない。
+    /// Rust はエラー表示のためにソースのパスを埋め込むので、依存のパス(Cargo のレジストリ)を `/cargo` に、
+    /// 標準ライブラリのパス(rustup。rust-src が入っていると、仮のパスが手元の実物のパスに置き換わる)を `/rustup` に置き換えさせる。
     /// 環境変数は、この道具から起動する cargo のビルドへ引き継がれる
     pub fn hide_local_paths() {
-        let Some(cargo_home) = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
-            let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-            std::env::var_os(home).map(|path| PathBuf::from(path).join(".cargo"))
-        }) else {
-            return;
+        // 環境変数が無ければ、ホームの下の既定の場所
+        let home_dir = |var: &str, default: &str| {
+            std::env::var_os(var).map(PathBuf::from).or_else(|| {
+                let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+                std::env::var_os(home).map(|path| PathBuf::from(path).join(default))
+            })
         };
         // CARGO_ENCODED_RUSTFLAGS は区切りが 0x1f なので、パスに空白があっても割れない。
         // これがあると RUSTFLAGS は読まれないので、RUSTFLAGS の分も写して足す
@@ -63,7 +65,12 @@ mod publish {
             Ok(encoded) if !encoded.is_empty() => encoded.split('\x1f').map(String::from).collect(),
             _ => std::env::var("RUSTFLAGS").unwrap_or_default().split_whitespace().map(String::from).collect(),
         };
-        flags.push(format!("--remap-path-prefix={}=/cargo", cargo_home.display()));
+        if let Some(cargo_home) = home_dir("CARGO_HOME", ".cargo") {
+            flags.push(format!("--remap-path-prefix={}=/cargo", cargo_home.display()));
+        }
+        if let Some(rustup_home) = home_dir("RUSTUP_HOME", ".rustup") {
+            flags.push(format!("--remap-path-prefix={}=/rustup", rustup_home.display()));
+        }
         // SAFETY: 起動してすぐの、ほかのスレッドがまだ無いときに呼ぶ
         unsafe { std::env::set_var("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")) };
     }
