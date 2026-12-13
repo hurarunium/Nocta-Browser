@@ -9,6 +9,7 @@ members = [
 [workspace.package]
 edition = "2024"
 publish = false
+license = "MIT"
 
 [workspace.dependencies]
 # CEFの本体は、cefクレートの版と組で決まる(設計書「Chromiumの更新」)

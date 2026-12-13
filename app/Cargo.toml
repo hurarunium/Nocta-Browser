@@ -3,6 +3,7 @@ name = "nocta"
 version = "1.0.0"
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 # Windowsでサンドボックスを使うときは、CEFの bootstrap.exe がこのDLLを読み込んで起動する
 [lib]

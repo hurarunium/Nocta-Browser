@@ -1,0 +1,23 @@
+# cargo-about の設定。リリース版に添える、Rust の依存のライセンスの一覧(THIRD-PARTY-LICENSES.html)を作る
+# 作り方: tools/bundle がリリース版のときに呼ぶ(cargo about generate)。ひな形は about.hbs
+# Chromium などの分は、CEF に同梱の CREDITS.html にある
+
+# 依存に含まれてよいライセンス。ここに無いライセンスの依存が入ると、リリース版のビルドが止まる
+# (新しいライセンスは、Nocta(MIT)に組み込んで配れるかを確かめてから足す)
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+    "bzip2-1.0.6",
+]
+
+# Nocta 自身のクレート(公開しないもの)は、一覧に載せない
+private = { ignore = true }

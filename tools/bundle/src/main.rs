@@ -40,7 +40,12 @@ fn root() -> PathBuf {
 
 /// リリース版を、人に配れる形に整える
 mod publish {
-    use std::path::PathBuf;
+    use anyhow::{Context, bail};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    /// 配るときに添える、Rust の依存のライセンスの一覧のファイル名
+    pub const THIRD_PARTY: &str = "THIRD-PARTY-LICENSES.html";
 
     /// 実行ファイルに、ビルドした人の場所(Cargo のレジストリのパス。ユーザー名を含む)を残さない。
     /// Rust はエラー表示のために依存のソースのパスを埋め込むので、`/cargo` に置き換えさせる。
@@ -62,6 +67,29 @@ mod publish {
         // SAFETY: 起動してすぐの、ほかのスレッドがまだ無いときに呼ぶ
         unsafe { std::env::set_var("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")) };
     }
+
+    /// 配るときに添えるライセンスを `dir` に置く: Nocta 自身の LICENSE と、Rust の依存の一覧。
+    /// 依存の一覧は cargo-about で作る(about.toml・about.hbs)。Chromium などの分は CEF の CREDITS.html にある
+    pub fn write_licenses(dir: &Path) -> anyhow::Result<()> {
+        let root = super::root();
+        std::fs::copy(root.join("LICENSE"), dir.join("LICENSE.txt"))?;
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let mut command = Command::new(cargo);
+        command
+            .current_dir(&root)
+            .args(["about", "generate", "--fail", "--manifest-path", "app/Cargo.toml", "--config", "about.toml"])
+            .arg("--output-file")
+            .arg(dir.join(THIRD_PARTY))
+            .arg("about.hbs");
+        let status = command
+            .status()
+            .context("cargo-about を起動できませんでした(cargo install cargo-about --locked --features cli で入れてください)")?;
+        if !status.success() {
+            bail!("依存のライセンスの一覧を作れませんでした(cargo-about が失敗しました)");
+        }
+        println!("ライセンスを置いた: {}", dir.display());
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -73,6 +101,9 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
     // アイコンは tools/icon で作る(cargo run -p icon)
     let ico = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../app/resources/icon/nocta.ico");
     win_icon::replace(&exe, &std::fs::read(&ico)?)?;
+    if release {
+        publish::write_licenses(output)?;
+    }
     Ok(exe)
 }
 
@@ -181,6 +212,8 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
     };
     let app = rename_case(&built, &format!("{APP_NAME}.app"))?;
     if release {
+        // 署名は中身を封じ込めるので、ライセンスは署名の前に置く
+        super::publish::write_licenses(&app.join("Contents/Resources"))?;
         mac_release::sign(&app)?;
     }
     Ok(app)
