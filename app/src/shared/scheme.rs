@@ -4,6 +4,7 @@
 //! - app://ui/top.html などは、ui/dist の中身(ビルドのときに埋め込む)を返す
 //! - app://ui/ipc/... は、画面から裏側への依頼(行き)として扱う
 
+use super::about;
 use super::blocker;
 use super::bookmarks;
 use super::downloads;
@@ -290,6 +291,13 @@ fn handle_ipc(command: &str, query: &str) -> Reply {
             });
         }
         "home/picture/clear" => home::clear_picture(),
+        // 設定画面の「Nocta について」: ライセンスを新しいタブで開く(license・third-party・credits)
+        "about/open" => {
+            let Some(doc) = query_value(query, "doc") else { return missing("doc") };
+            if !about::open(&doc) {
+                return Reply::error(404, "開けるライセンスがありません");
+            }
+        }
         // ---- ダウンロード(P-12)・更新の知らせ(P-21) ----
         "download/open" | "download/reveal" | "download/cancel" => {
             let Some(download) = id(query, "id") else { return missing("id") };

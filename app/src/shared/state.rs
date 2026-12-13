@@ -2,6 +2,7 @@
 //! 画面(上の帯・左の帯・画面・メニュー)は表示と依頼だけを持ち、裏側が状態を変えるたびに、まとめて1つのJSONで送る(帰り)。
 //! タブ・ワークスペースを変える手順は tabs.rs。ここは値の置き場と、画面への送り。
 
+use super::about;
 use super::blocker;
 use super::bookmarks;
 use super::downloads;
@@ -665,6 +666,8 @@ pub fn state_json() -> String {
                 "app": env!("CARGO_PKG_VERSION"),
                 "cef": cef_version(),
             },
+            // 設定画面の「Nocta について」で開ける、ライセンスのファイル(リリース版にだけある)
+            "about": about::json(),
         })
         .to_string()
     })

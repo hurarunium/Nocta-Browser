@@ -4,6 +4,7 @@
 use cef::*;
 use std::path::PathBuf;
 
+pub mod about;
 pub mod app;
 pub mod blocker;
 pub mod bookmarks;

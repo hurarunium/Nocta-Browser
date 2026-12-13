@@ -209,6 +209,16 @@ export interface AppState {
   /** 左の帯の幅(CSSのpx) */
   sideWidth: number;
   version: { app: string; cef: string };
+  /** 設定画面の「Nocta について」で開ける、ライセンスのファイル(リリース版にだけある) */
+  about: AboutState;
+}
+
+/** 添えたライセンスのファイルがあるか(裏側の about.rs) */
+export interface AboutState {
+  /** Nocta 自身のライセンス(LICENSE.txt) */
+  license: boolean;
+  /** Rust の依存のライセンスの一覧(THIRD-PARTY-LICENSES.html) */
+  thirdParty: boolean;
 }
 
 /** 一度きりの知らせ(状態には残さないもの) */

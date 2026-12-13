@@ -67,6 +67,24 @@ function renderLogins(s: AppState): string {
   return `<div class="logins">${rows}</div>`;
 }
 
+/** 「Nocta について」のライセンスの一覧。押すと新しいタブで開く(裏側の about.rs) */
+function renderLicenses(s: AppState): string {
+  const rows: [string, string, boolean][] = [
+    ["license", "Nocta のライセンス(MIT License)", s.about.license],
+    ["third-party", "Nocta が使っているライブラリのライセンス", s.about.thirdParty],
+    ["credits", "Chromium のライセンス", true],
+  ];
+  const links = rows
+    .map(
+      ([doc, label, ok]) => `<li><button type="button" class="license-link" data-action="open-license" data-doc="${doc}"
+        ${ok ? "" : "disabled"}>${label}</button></li>`,
+    )
+    .join("");
+  const missing = !s.about.license || !s.about.thirdParty;
+  return `<ul class="licenses">${links}</ul>
+    ${missing ? `<p class="note">ライセンスのファイルは、リリース版にだけ入っています。</p>` : ""}`;
+}
+
 function renderSettings(s: AppState): string {
   const set = s.settings;
   const hasPicture = homeInfo?.picture != null;
@@ -160,11 +178,12 @@ function renderSettings(s: AppState): string {
       ])}</div>
     </section>
     <section class="info">
-      <h2>情報</h2>
+      <h2>Nocta について</h2>
       <dl>
-        <dt>検索</dt><dd>Google</dd>
         <dt>版</dt><dd>Nocta ${esc(s.version.app)} · CEF ${esc(s.version.cef)}</dd>
+        <dt>検索</dt><dd>Google</dd>
       </dl>
+      ${renderLicenses(s)}
     </section>
   </div>`;
 }
@@ -283,7 +302,7 @@ function render(): void {
     key = `workspaces:${JSON.stringify(s.workspaces)}:${s.activeWorkspaceId}:${editingId}:${confirmDeleteId}`;
     html = renderWorkspaces(s);
   } else if (tab?.view === "settings") {
-    key = `settings:${s.theme}:${JSON.stringify(s.settings)}:${JSON.stringify(s.logins)}:${s.os}:${homeInfo?.picture}:${pictureError}`;
+    key = `settings:${s.theme}:${JSON.stringify(s.settings)}:${JSON.stringify(s.logins)}:${s.os}:${homeInfo?.picture}:${pictureError}:${JSON.stringify(s.about)}`;
     html = renderSettings(s);
   } else if (tab?.view === "home") {
     // 世界観の中身・ワークスペース・よく見るページが変わったら描き直す(時計は updateHomeClock で進める)
@@ -407,6 +426,9 @@ document.addEventListener("click", (e) => {
           never: el.dataset.never === "1" ? 1 : 0,
         }),
       );
+      break;
+    case "open-license":
+      report(send("about/open", { doc: el.dataset.doc! }));
       break;
     case "clear-home-picture":
       pictureError = "";
