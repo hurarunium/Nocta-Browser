@@ -1,6 +1,6 @@
 # Noctaのビルド
 
-ソースからNoctaをビルドする手順。使うだけなら、[Releases](https://github.com/hurarunium/browser/releases)のzipで足ります([README](../README.md))。
+ソースからNoctaをビルドする手順。使うだけなら、[Releases](https://github.com/hurarunium/Nocta-Browser/releases)のzipで足ります([README](../README.md))。
 
 ## 構成
 

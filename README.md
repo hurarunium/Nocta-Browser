@@ -19,7 +19,7 @@ Noctaは趣味と興味で作成をしている個人の作品です。ページ
 ### ダウンロード
 
 WindowsとMac、2つのOSでリリース版を出しています。
-[Releases](https://github.com/hurarunium/browser/releases)から、OSに合うzipをダウンロードして展開します。
+[Releases](https://github.com/hurarunium/Nocta-Browser/releases)から、OSに合うzipをダウンロードして展開します。
 
 #### Windows
 
