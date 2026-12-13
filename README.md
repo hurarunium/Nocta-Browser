@@ -1,53 +1,110 @@
-# Nocta
+<p align="center">
+  <img src="ui/src/assets/nocta.svg" width="96" height="96" alt="Noctaのアイコン">
+</p>
 
-自分用の普段使いのブラウザ。エンジンはChromium(CEF、[cef-rs](https://github.com/tauri-apps/cef-rs))、画面はHTML/TypeScript、裏側はRust。
+<h1 align="center">Nocta</h1>
 
-## 構成
+---
 
-| 場所 | 中身 |
+Noctaは趣味と興味で作成をしている個人の作品です。ページの表示にはChromium([CEF](https://bitbucket.org/chromiumembedded/cef)、[cef-rs](https://github.com/tauri-apps/cef-rs))を使い、タブ・画面・機能など外側を自作しています。
+裏側はRust、画面はHTMLとTypeScriptで書いています。
+
+## 注意
+
+- 作者が自分で使うために作ったものです。私の作ったものが気になるなど、使うときは、自己責任で使ってください。
+- Chromiumの更新に合わせた土台の更新は、手が空いたときに行います。最新のChromiumのセキュリティの修正が入るまでに、時間がかかることがあります。
+
+## 使い方
+
+### ダウンロード
+
+WindowsとMac、2つのOSでリリース版を出しています。
+[Releases](https://github.com/hurarunium/browser/releases)から、OSに合うzipをダウンロードして展開します。
+
+#### Windows
+
+展開したフォルダの`Nocta.exe`を起動します。
+
+- 署名していないので、初めて起動するときにWindows SmartScreenの警告が出ることがあります。「詳細情報」→「実行」で起動できます
+
+#### Mac
+
+展開した`Nocta.app`を「アプリケーション」フォルダに移して起動します。
+
+- 作者の自己署名の証明書で署名しているため、ほかのMacではセキュリティーに止められます。「システム設定」→「プライバシーとセキュリティ」で「このまま開く」を押すと起動できます
+- 起動したとき、キーチェーンの「Chromium Safe Storage」の使用の許可を求められます。Cookieを暗号化して保存するためのものです。「常に許可」を押すと、次から聞かれません
+
+### キーの操作
+Macでは⌘
+
+| キー | すること |
 |---|---|
-| `app/` | 裏側(Rust)。窓・ブラウザの管理、状態の正本、画面とのやり取り |
-| `ui/` | 画面。Vite + TypeScript。上の帯(`top.html`)・左の帯(`side.html`)・画面(`screen.html`: 設定など)・メニュー(`menu.html`: 別の小さな窓)。それぞれ別の画面用のブラウザで、窓の中に重ねずに並べる。ビルドした `ui/dist` を裏側に埋め込む。`mockup.html` はクリックできる完成図(本物のビルドには入らない) |
-| `tools/bundle/` | CEFの本体と一緒に、起動できる形(`bundle/`)へまとめる道具 |
-| `tools/icon/` | アイコンの絵から、WindowsとMacのアイコンを作る道具 |
-| `scripts/` | ビルドの手順 |
+| Ctrl+T | 新しいタブ |
+| Ctrl+W | タブを閉じる |
+| Ctrl+Shift+T | 閉じたタブを開き直す |
+| Ctrl+L | URL欄へ |
+| Ctrl+R | 再読み込み |
+| Ctrl+Tab / Ctrl+Shift+Tab | 次・前のタブ(MacもCtrl) |
+| Ctrl++ / Ctrl+- / Ctrl+0 | 拡大・縮小・元の大きさ |
+| F12 | 開発者ツール |
+| F11(Macは⌃⌘F) | 全画面 |
 
-## ビルドと起動(Windows)
+### ジェスチャー
 
-要るもの: Rust、Node.js、Visual Studio Build Tools(C++ と「C++ CMake tools」。cmake と ninja をそこから使う)
+最初は次の5つが入っています。設定画面で、ほかの操作に変えられます。
+| なぞる向き | すること |
+|---|---|
+| ↓→ | タブを閉じる |
+| ← | 戻る |
+| → | 進む |
+| ↓ | 新しいタブ |
+| ↑↓ | 再読み込み |
 
-```powershell
-.\scripts\build.ps1 -Run
-```
+### ホームの世界観
 
-- 初回は、CEFの本体(数百MB)を取得するので時間がかかる。
-- Windowsではサンドボックスを有効にしており、`bundle/Nocta.exe`(CEFの bootstrap.exe)が `nocta.dll` を読み込んで起動する。`cargo run -p nocta` では起動できない。
-- `-Release` を付けると、普段使いのリリース版を `bundle/release/Nocta.exe` に作る。`-Destination <フォルダ>` も付けると、できたものをそのフォルダへ写す。
-- リリース版は、依存のライセンスの一覧を作るため [cargo-about](https://github.com/EmbarkStudios/cargo-about) が要る(`cargo install cargo-about --locked --features cli`)。
+プロフィールのフォルダ(下の「データの置き場所」)の中に`home/`を作り、次のファイルを置くと、ホームに出ます。置き換えたものは、次にホームを開いたときに出ます。
 
-## ビルドと起動(Mac)
+- `home/home.json`: 世界の名前・暦の印・日替わりの一言
 
-要るもの: Rust、Node.js、Xcode Command Line Tools、cmake・ninja(`brew install cmake ninja`)
+  ```json
+  {
+    "name": "世界の名前",
+    "era": "暦の印",
+    "words": ["一言目", "二言目"]
+  }
+  ```
 
-```bash
-./scripts/build.sh --run
-```
+- `home/picture.png`(`.jpg`・`.webp`も可): ホームの背景の絵。設定画面から選ぶこともできます
 
-- `bundle/Nocta.app` にまとめる。中には、補助のプロセス(`app/src/bin/nocta_helper.rs`)を、CEFの決まりどおり `nocta Helper*.app` として5つ入れる。
-- `--release` を付けると、普段使いのリリース版を `bundle/release/Nocta.app` に作る。環境変数 `NOCTA_SIGN_IDENTITY` に証明書の名前を入れると、その証明書で署名する(無ければ仮の署名)。
-- リリース版は、Windowsと同じく cargo-about が要る。
-- Macでは、CEFに触る前に NSApplication を CEF向けのクラスで作る必要がある(`app/src/shared/mac.rs`)。
+### データの置き場所
 
-## データ
+タブ・ブックマーク・履歴・Cookieなどは、次のフォルダに置きます。Noctaを消すときは、このフォルダも消してください。
 
-プロフィールのデータ(Cookieなど)は、Windowsは `%APPDATA%\Nocta\`、Macは `~/Library/Application Support/Nocta/` に置き、リポジトリには入れない。
+- Windows: `%APPDATA%\Nocta\`
+- Mac: `~/Library/Application Support/Nocta/`
+
+パスワードそのものは、このフォルダではなくOS自体の鍵の保管場所にあります。
+
+### Noctaが自分から通信する先
+
+ページを開くときのほかに、Noctaは次へ問い合わせます。
+
+- 広告と追跡の規則: `easylist.to`・`filters.adtidy.org`(起動したときと、24時間ごと)。規則はライセンスの都合で同梱せず、起動したときに取ります
+- 土台の新しい版の確認: `crates.io`(起動したときと、24時間ごと)。cef-rsの新しい版が出ると、左の帯に「更新があります」と出ます。これは作者が土台を上げるための知らせで、Noctaの新しい版の知らせではありません
+- 検索: URL欄やホームの検索欄に言葉を入れたとき、Googleで検索します
+
+自動の更新はありません。Noctaの新しい版は、Releasesから入れ直してください。
+
+## 開発
+
+ソースからビルドする手順と、リポジトリの構成は[docs/building.md](docs/building.md)にあります。
 
 ## ライセンス
 
-Nocta は [MIT License](LICENSE) で公開する。
+Noctaは[MIT License](LICENSE)で公開しています。
 
-リリース版には、次のライセンスの表示を添える。
+リリース版には、次のライセンスの表示を添えています。設定画面の「Noctaについて」からも開けます。
 
-- `LICENSE.txt`: Nocta 自身のライセンス
-- `THIRD-PARTY-LICENSES.html`: Rust の依存のライセンス(`about.toml`・`about.hbs` から cargo-about で作る)
-- `CREDITS.html`: Chromium と CEF のライセンス(CEF に同梱)
+- `LICENSE.txt`: Nocta自身のライセンス
+- `THIRD-PARTY-LICENSES.html`: Noctaが使っているRustのライブラリのライセンス(`about.toml`・`about.hbs`からcargo-aboutで作る)
+- `CREDITS.html`(`chrome://credits`): ChromiumとCEFのライセンス
