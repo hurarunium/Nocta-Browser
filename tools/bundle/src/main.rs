@@ -204,7 +204,7 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
             &mac_release::target_dir().join("release"),
             PACKAGE,
             mac_release::HELPER,
-            Some(super::root().join("app/resources")),
+            Some(root().join("app/resources")),
             info,
         )?
     } else {
@@ -213,7 +213,7 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
     let app = rename_case(&built, &format!("{APP_NAME}.app"))?;
     if release {
         // 署名は中身を封じ込めるので、ライセンスは署名の前に置く
-        super::publish::write_licenses(&app.join("Contents/Resources"))?;
+        publish::write_licenses(&app.join("Contents/Resources"))?;
         mac_release::sign(&app)?;
     }
     Ok(app)
