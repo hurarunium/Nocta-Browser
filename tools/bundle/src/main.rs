@@ -25,9 +25,43 @@ fn main() -> anyhow::Result<()> {
     let output = if release { output.join("release") } else { output };
     std::fs::create_dir_all(&output)?;
 
+    if release {
+        publish::hide_local_paths();
+    }
     let path = build(&output, release)?;
     println!("起動するもの: {}", path.display());
     Ok(())
+}
+
+/// リポジトリの直下
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// リリース版を、人に配れる形に整える
+mod publish {
+    use std::path::PathBuf;
+
+    /// 実行ファイルに、ビルドした人の場所(Cargo のレジストリのパス。ユーザー名を含む)を残さない。
+    /// Rust はエラー表示のために依存のソースのパスを埋め込むので、`/cargo` に置き換えさせる。
+    /// 環境変数は、この道具から起動する cargo のビルドへ引き継がれる
+    pub fn hide_local_paths() {
+        let Some(cargo_home) = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
+            let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            std::env::var_os(home).map(|path| PathBuf::from(path).join(".cargo"))
+        }) else {
+            return;
+        };
+        // CARGO_ENCODED_RUSTFLAGS は区切りが 0x1f なので、パスに空白があっても割れない。
+        // これがあると RUSTFLAGS は読まれないので、RUSTFLAGS の分も写して足す
+        let mut flags: Vec<String> = match std::env::var("CARGO_ENCODED_RUSTFLAGS") {
+            Ok(encoded) if !encoded.is_empty() => encoded.split('\x1f').map(String::from).collect(),
+            _ => std::env::var("RUSTFLAGS").unwrap_or_default().split_whitespace().map(String::from).collect(),
+        };
+        flags.push(format!("--remap-path-prefix={}=/cargo", cargo_home.display()));
+        // SAFETY: 起動してすぐの、ほかのスレッドがまだ無いときに呼ぶ
+        unsafe { std::env::set_var("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")) };
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -139,7 +173,7 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
             &mac_release::target_dir().join("release"),
             PACKAGE,
             mac_release::HELPER,
-            Some(mac_release::root().join("app/resources")),
+            Some(super::root().join("app/resources")),
             info,
         )?
     } else {
@@ -155,18 +189,13 @@ fn build(output: &std::path::Path, release: bool) -> anyhow::Result<PathBuf> {
 /// Macのリリース版のビルドと署名
 #[cfg(target_os = "macos")]
 mod mac_release {
-    use super::PACKAGE;
+    use super::{PACKAGE, root};
     use anyhow::{Context, bail};
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
     /// 補助のプロセスの実行ファイルの名前(app/Cargo.toml の helper_name と同じ)
     pub const HELPER: &str = "nocta_helper";
-
-    /// リポジトリの直下
-    pub fn root() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-    }
 
     /// cargo のビルドの出力先
     pub fn target_dir() -> PathBuf {
